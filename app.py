@@ -9,7 +9,7 @@ import json
 import re
 
 from flask import Flask, Response, jsonify, render_template, request, send_file
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from brain import Brain
 
@@ -39,8 +39,29 @@ def _draw_rounded(canvas, x, y, width, height, radius, color, opacity):
     return Image.alpha_composite(canvas, layer)
 
 
+def _draw_ellipse(canvas, x, y, width, height, color, opacity):
+    """Draw a circle or oval on a separate layer, then blend it on the canvas."""
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    box = (x, y, x + width - 1, y + height - 1)
+    ImageDraw.Draw(layer).ellipse(box, fill=_hex_to_rgba(color, opacity))
+    return Image.alpha_composite(canvas, layer)
+
+
+def _draw_text(canvas, x, y, text, font_size, color, opacity):
+    """Draw text on a separate layer, then blend it on the canvas."""
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    try:
+        font = ImageFont.load_default(size=font_size)
+    except TypeError:  # Very old Pillow has no size option.
+        font = ImageFont.load_default()
+    ImageDraw.Draw(layer).multiline_text(
+        (x, y), text, fill=_hex_to_rgba(color, opacity), font=font
+    )
+    return Image.alpha_composite(canvas, layer)
+
+
 def render_frame(frame, shapes, fmt):
-    """Make a PNG or JPEG image of one frame and its rectangles."""
+    """Make a PNG or JPEG image of one frame and its shapes."""
     width, height = frame["width"], frame["height"]
     canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
 
@@ -50,9 +71,10 @@ def render_frame(frame, shapes, fmt):
         frame["radius"], frame["color"], frame["opacity"]
     )
 
-    # 2. Draw rectangles from back to front (small z first).
+    # 2. Draw visible shapes from back to front (small z first).
     children = sorted(
-        (shape for shape in shapes if shape["parent"] == frame["id"]),
+        (shape for shape in shapes
+         if shape["parent"] == frame["id"] and shape.get("visible", True)),
         key=lambda shape: (shape["z"], shape["id"]),
     )
     for child in children:
@@ -61,10 +83,22 @@ def render_frame(frame, shapes, fmt):
         y = max(0, min(child["y"], height - 1))
         child_width = max(1, min(child["width"], width - x))
         child_height = max(1, min(child["height"], height - y))
-        canvas = _draw_rounded(
-            canvas, x, y, child_width, child_height,
-            child["radius"], child["color"], child["opacity"]
-        )
+        if child["type"] == "circle":
+            canvas = _draw_ellipse(
+                canvas, x, y, child_width, child_height,
+                child["color"], child["opacity"]
+            )
+        elif child["type"] == "text":
+            canvas = _draw_text(
+                canvas, x, y, child.get("text", ""),
+                child.get("font_size", 16), child.get("text_color", "#000000"),
+                child["opacity"]
+            )
+        else:
+            canvas = _draw_rounded(
+                canvas, x, y, child_width, child_height,
+                child["radius"], child["color"], child["opacity"]
+            )
 
     output = BytesIO()
     if fmt == "png":
@@ -136,6 +170,15 @@ def update_shape(shape_id):
     """Change position, size, style or name."""
     shape = brain.update_shape(shape_id, _json_object())
     return jsonify(shape)
+
+
+@app.put("/api/shapes/<int:shape_id>/order")
+def reorder_shape(shape_id):
+    """Move a shape inside its layer group. index 0 is the back."""
+    index = _json_object().get("index")
+    if index is None:
+        raise ValueError("Send an index number.")
+    return jsonify(brain.move_shape(shape_id, index))
 
 
 @app.post("/api/shapes/<int:shape_id>/front")

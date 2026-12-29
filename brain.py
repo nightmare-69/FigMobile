@@ -13,9 +13,14 @@ FRAME_HEIGHT = 844
 MIN_FRAME_SIZE = 100
 MAX_FRAME_SIZE = 2000
 MIN_RECT_SIZE = 10
+MIN_FONT_SIZE = 6
+MAX_FONT_SIZE = 400
+SHAPE_TYPES = ("frame", "rect", "circle", "text")
+GEOMETRY_FIELDS = ("x", "y", "width", "height")
 DEFAULT_FRAME_COLOR = "#FFFFFF"   # White screen looks good on the dark canvas.
 DEFAULT_RECT_COLOR = "#6C63FF"
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
 
 def _clamp(value, low, high):
     """Keep a number between low and high."""
@@ -32,6 +37,15 @@ def _to_int(value, field):
         raise ValueError(f"{field} must be a number.")
 
 
+def _to_bool(value, field):
+    """Accept true or false only."""
+    if isinstance(value, bool):
+        return value
+    if value in (0, 1):
+        return bool(value)
+    raise ValueError(f"{field} must be true or false.")
+
+
 def _to_color(value):
     """Accept only colors like #6C63FF. Return the upper-case form."""
     if not isinstance(value, str) or not HEX_COLOR.match(value.strip()):
@@ -45,6 +59,18 @@ def _to_name(value, fallback):
         return fallback
     name = str(value).strip()[:60]
     return name or fallback
+
+
+def _to_text(value):
+    """Text content is a short string. Empty text is allowed."""
+    if value is None:
+        return ""
+    return str(value)[:200]
+
+
+def _to_font_size(value):
+    """Font size is a whole number between 6 and 400."""
+    return _clamp(_to_int(value, "font_size"), MIN_FONT_SIZE, MAX_FONT_SIZE)
 
 
 class Brain:
@@ -84,6 +110,10 @@ class Brain:
         """Shapes with the same parent share a layer order."""
         return [shape for shape in self.shapes if shape["parent"] == parent]
 
+    def _ordered_siblings(self, parent):
+        """Siblings from back to front (small z first)."""
+        return sorted(self._siblings(parent), key=lambda shape: (shape["z"], shape["id"]))
+
     def _next_name(self, prefix):
         """Make a name like 'Screen 1' that is not used yet."""
         used = {shape["name"] for shape in self.shapes}
@@ -99,13 +129,13 @@ class Brain:
     # ---------- Add ----------
 
     def add_shape(self, data):
-        """Add a frame or a rectangle and return it."""
+        """Add a frame, rectangle, circle or text and return it."""
         if not isinstance(data, dict):
             raise ValueError("Shape data must be a JSON object.")
 
         kind = data.get("type")
-        if kind not in ("frame", "rect"):
-            raise ValueError("Type must be 'frame' or 'rect'.")
+        if kind not in SHAPE_TYPES:
+            raise ValueError("Type must be 'frame', 'rect', 'circle' or 'text'.")
 
         if kind == "frame":
             width = _clamp(_to_int(data.get("width", FRAME_WIDTH), "width"),
@@ -121,31 +151,50 @@ class Brain:
             parent = None
             default_color = DEFAULT_FRAME_COLOR
             default_name = self._next_name("Screen")
+            default_radius = 0
+            default_width, default_height = width, height
 
         else:
-            # A rectangle must live inside a frame.
+            # A shape must live inside a frame.
             if data.get("parent") is None:
-                raise ValueError("Add a frame first, then add a rectangle inside it.")
+                raise ValueError("Add a frame first, then add a shape inside it.")
             parent = _to_int(data.get("parent"), "parent")
             frame = self._find(parent)
             if frame is None or frame["type"] != "frame":
-                raise ValueError("Add a frame first, then add a rectangle inside it.")
+                raise ValueError("Add a frame first, then add a shape inside it.")
 
             frame_w, frame_h = frame["width"], frame["height"]
-            width = _clamp(_to_int(data.get("width", min(160, frame_w)), "width"),
-                           MIN_RECT_SIZE, frame_w)
-            height = _clamp(_to_int(data.get("height", min(100, frame_h)), "height"),
-                            MIN_RECT_SIZE, frame_h)
+            if kind == "rect":
+                default_name = self._next_name("Rectangle")
+                default_width, default_height = min(160, frame_w), min(100, frame_h)
+                default_radius, default_color = 0, DEFAULT_RECT_COLOR
+            elif kind == "circle":
+                default_name = self._next_name("Circle")
+                default_width = default_height = min(120, frame_w, frame_h)
+                default_radius, default_color = 50, DEFAULT_RECT_COLOR
+            else:  # text
+                default_name = self._next_name("Text")
+                default_width, default_height = min(160, frame_w), min(40, frame_h)
+                default_radius, default_color = 0, "#FFFFFF"  # Color is not used for text.
 
-            # Move each new rectangle a little so they do not sit on top of each other.
+            # Move each new shape a little so they do not sit on top of each other.
             child_count = len([shape for shape in self.shapes if shape["parent"] == parent])
             offset = (child_count % 8) * 24
-            x = _clamp(_to_int(data.get("x", min(40 + offset, frame_w - width)), "x"),
-                       0, frame_w - width)
-            y = _clamp(_to_int(data.get("y", min(40 + offset, frame_h - height)), "y"),
-                       0, frame_h - height)
-            default_color = DEFAULT_RECT_COLOR
-            default_name = self._next_name("Rectangle")
+            default_x = min(40 + offset, frame_w - default_width)
+            default_y = min(40 + offset, frame_h - default_height)
+
+            width = _clamp(_to_int(data.get("width", default_width), "width"),
+                           MIN_RECT_SIZE, frame_w)
+            height = _clamp(_to_int(data.get("height", default_height), "height"),
+                            MIN_RECT_SIZE, frame_h)
+            x = _clamp(_to_int(data.get("x", default_x), "x"), 0, frame_w - width)
+            y = _clamp(_to_int(data.get("y", default_y), "y"), 0, frame_h - height)
+
+        # A circle always keeps radius 50 (which CSS shows as a circle or oval).
+        if kind == "circle":
+            radius = 50
+        else:
+            radius = _clamp(_to_int(data.get("radius", default_radius), "radius"), 0, 100)
 
         shape = {
             "id": self._next_id,
@@ -155,11 +204,18 @@ class Brain:
             "y": y,
             "width": width,
             "height": height,
-            "radius": _clamp(_to_int(data.get("radius", 0), "radius"), 0, 100),
+            "radius": radius,
             "opacity": _clamp(_to_int(data.get("opacity", 100), "opacity"), 0, 100),
             "color": _to_color(data.get("color", default_color)),
             "z": self._top_z(parent) + 1,
             "name": _to_name(data.get("name"), default_name),
+            # New fields for every item.
+            "rotation": _to_int(data.get("rotation", 0), "rotation"),
+            "visible": _to_bool(data.get("visible", True), "visible"),
+            "locked": _to_bool(data.get("locked", False), "locked"),
+            "font_size": _to_font_size(data.get("font_size", 16)),
+            "text": _to_text(data.get("text", "Text" if kind == "text" else "")),
+            "text_color": _to_color(data.get("text_color", "#000000")),
         }
 
         self.shapes.append(shape)
@@ -175,6 +231,10 @@ class Brain:
         if not isinstance(changes, dict):
             raise ValueError("Changes must be a JSON object.")
 
+        # A locked item can be unlocked, but not moved or resized.
+        if shape["locked"] and any(field in changes for field in GEOMETRY_FIELDS):
+            raise ValueError("This shape is locked. Unlock it before you move or resize it.")
+
         updated = copy.deepcopy(shape)  # Work on a copy, so a bad value changes nothing.
 
         # Simple fields.
@@ -188,7 +248,23 @@ class Brain:
             updated["opacity"] = _clamp(_to_int(changes["opacity"], "opacity"), 0, 100)
         if "z" in changes:
             updated["z"] = _to_int(changes["z"], "z")
+        if "rotation" in changes:
+            updated["rotation"] = _to_int(changes["rotation"], "rotation")
+        if "visible" in changes:
+            updated["visible"] = _to_bool(changes["visible"], "visible")
+        if "locked" in changes:
+            updated["locked"] = _to_bool(changes["locked"], "locked")
+        if "font_size" in changes:
+            updated["font_size"] = _to_font_size(changes["font_size"])
+        if "text" in changes:
+            updated["text"] = _to_text(changes["text"])
+        if "text_color" in changes:
+            updated["text_color"] = _to_color(changes["text_color"])
         # Unknown fields are ignored.
+
+        # A circle always keeps radius 50.
+        if updated["type"] == "circle":
+            updated["radius"] = 50
 
         # Size fields come before position fields, so the order in the JSON does not matter.
         if shape["type"] == "frame":
@@ -213,7 +289,7 @@ class Brain:
                 updated["height"] = _clamp(_to_int(changes["height"], "height"),
                                            MIN_RECT_SIZE, frame["height"])
 
-            # Keep the rectangle fully inside its frame.
+            # Keep the shape fully inside its frame.
             updated["x"] = _clamp(updated["x"], 0, frame["width"] - updated["width"])
             updated["y"] = _clamp(updated["y"], 0, frame["height"] - updated["height"])
             if "x" in changes:
@@ -239,6 +315,17 @@ class Brain:
 
     # ---------- Layer order ----------
 
+    def move_shape(self, shape_id, index):
+        """Move a shape to a new place among its siblings. Index 0 is the back."""
+        shape = self.shapes[self._index(shape_id)]
+        siblings = self._ordered_siblings(shape["parent"])
+        index = _clamp(_to_int(index, "index"), 0, len(siblings) - 1)
+        siblings.remove(shape)
+        siblings.insert(index, shape)
+        for z, sibling in enumerate(siblings):
+            sibling["z"] = z
+        return copy.deepcopy(shape)
+
     def bring_to_front(self, shape_id):
         """Put a shape above the other shapes with the same parent."""
         shape = self.shapes[self._index(shape_id)]
@@ -254,7 +341,7 @@ class Brain:
     # ---------- Delete ----------
 
     def delete_shape(self, shape_id):
-        """Delete a shape. A frame also deletes all its rectangles."""
+        """Delete a shape. A frame also deletes all its children."""
         index = self._index(shape_id)
         target = self.shapes[index]
 
@@ -280,16 +367,16 @@ class Brain:
 
         loaded = []
         frames = {}
-        rectangles = []
+        others = []
         seen_ids = set()
 
-        # Frames first, so rectangles can check their parent frame.
+        # Frames first, so shapes can check their parent frame.
         for raw in data:
             if not isinstance(raw, dict):
                 raise ValueError("Each shape must be an object.")
             kind = raw.get("type")
-            if kind not in ("frame", "rect"):
-                raise ValueError("Each shape type must be 'frame' or 'rect'.")
+            if kind not in SHAPE_TYPES:
+                raise ValueError("Each shape type must be 'frame', 'rect', 'circle' or 'text'.")
 
             shape_id = _to_int(raw.get("id"), "id")
             if shape_id < 1 or shape_id in seen_ids:
@@ -312,36 +399,64 @@ class Brain:
                     "color": _to_color(raw.get("color", DEFAULT_FRAME_COLOR)),
                     "z": _to_int(raw.get("z", 0), "z"),
                     "name": _to_name(raw.get("name"), f"Screen {shape_id}"),
+                    "rotation": _to_int(raw.get("rotation", 0), "rotation"),
+                    "visible": _to_bool(raw.get("visible", True), "visible"),
+                    "locked": _to_bool(raw.get("locked", False), "locked"),
+                    "font_size": _to_font_size(raw.get("font_size", 16)),
+                    "text": _to_text(raw.get("text", "")),
+                    "text_color": _to_color(raw.get("text_color", "#000000")),
                 }
                 frames[shape_id] = frame
                 loaded.append(frame)
             else:
-                rectangles.append(raw)
+                others.append(raw)
 
-        for raw in rectangles:
+        for raw in others:
             shape_id = _to_int(raw.get("id"), "id")  # Already checked above.
+            kind = raw["type"]
             parent_id = _to_int(raw.get("parent"), "parent")
             frame = frames.get(parent_id)
             if frame is None:
-                raise ValueError("Each rectangle must have a frame as its parent.")
+                raise ValueError("Each shape must have a frame as its parent.")
 
-            width = _clamp(_to_int(raw.get("width", min(160, frame["width"])), "width"),
+            if kind == "rect":
+                fallback = f"Rectangle {shape_id}"
+                default_color = DEFAULT_RECT_COLOR
+                default_width, default_height = min(160, frame["width"]), min(100, frame["height"])
+            elif kind == "circle":
+                fallback = f"Circle {shape_id}"
+                default_color = DEFAULT_RECT_COLOR
+                default_width = default_height = min(120, frame["width"], frame["height"])
+            else:  # text
+                fallback = f"Text {shape_id}"
+                default_color = "#FFFFFF"
+                default_width, default_height = min(160, frame["width"]), min(40, frame["height"])
+
+            width = _clamp(_to_int(raw.get("width", default_width), "width"),
                            MIN_RECT_SIZE, frame["width"])
-            height = _clamp(_to_int(raw.get("height", min(100, frame["height"])), "height"),
+            height = _clamp(_to_int(raw.get("height", default_height), "height"),
                             MIN_RECT_SIZE, frame["height"])
+            radius = 50 if kind == "circle" else _clamp(
+                _to_int(raw.get("radius", 0), "radius"), 0, 100)
             loaded.append({
                 "id": shape_id,
-                "type": "rect",
+                "type": kind,
                 "parent": parent_id,
                 "x": _clamp(_to_int(raw.get("x", 0), "x"), 0, frame["width"] - width),
                 "y": _clamp(_to_int(raw.get("y", 0), "y"), 0, frame["height"] - height),
                 "width": width,
                 "height": height,
-                "radius": _clamp(_to_int(raw.get("radius", 0), "radius"), 0, 100),
+                "radius": radius,
                 "opacity": _clamp(_to_int(raw.get("opacity", 100), "opacity"), 0, 100),
-                "color": _to_color(raw.get("color", DEFAULT_RECT_COLOR)),
+                "color": _to_color(raw.get("color", default_color)),
                 "z": _to_int(raw.get("z", 0), "z"),
-                "name": _to_name(raw.get("name"), f"Rectangle {shape_id}"),
+                "name": _to_name(raw.get("name"), fallback),
+                "rotation": _to_int(raw.get("rotation", 0), "rotation"),
+                "visible": _to_bool(raw.get("visible", True), "visible"),
+                "locked": _to_bool(raw.get("locked", False), "locked"),
+                "font_size": _to_font_size(raw.get("font_size", 16)),
+                "text": _to_text(raw.get("text", "Text" if kind == "text" else "")),
+                "text_color": _to_color(raw.get("text_color", "#000000")),
             })
 
         # Everything is valid. Replace the old design now.

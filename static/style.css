@@ -34,7 +34,8 @@ body {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 
@@ -85,7 +86,8 @@ select {
 
 select,
 input[type="number"],
-input[type="text"] {
+input[type="text"],
+textarea {
   padding: 7px 9px;
   color: var(--text);
   background: var(--panel-2);
@@ -94,13 +96,20 @@ input[type="text"] {
   outline: none;
 }
 
+textarea {
+  width: 100%;
+  margin-top: 4px;
+  resize: vertical;
+}
+
 input[type="number"] {
   width: 68px;
 }
 
 select:focus,
 input[type="number"]:focus,
-input[type="text"]:focus {
+input[type="text"]:focus,
+textarea:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(108, 99, 255, 0.2);
 }
@@ -310,6 +319,161 @@ body.dragging .frame-label {
   cursor: grabbing;
 }
 
+/* Text shape: the text sits inside the box and is clipped by it. */
+.shape-text {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.2;
+}
+
+/* Locked items do not move, so they do not show the grab cursor. */
+.shape.locked,
+.frame.locked .frame-body,
+.frame.locked .frame-label {
+  cursor: default;
+}
+
+/* ---------- Resize handles ---------- */
+
+.handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  background: #fff;
+  border: 1.5px solid var(--accent);
+  border-radius: 2px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  transform: translate(-50%, -50%);
+  z-index: 9999;
+}
+
+.handle.nw { left: 0; top: 0; cursor: nwse-resize; }
+.handle.n  { left: 50%; top: 0; cursor: ns-resize; }
+.handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.handle.e  { left: 100%; top: 50%; cursor: ew-resize; }
+.handle.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.handle.s  { left: 50%; top: 100%; cursor: ns-resize; }
+.handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
+.handle.w  { left: 0; top: 50%; cursor: ew-resize; }
+
+/* ---------- Layers panel ---------- */
+
+.layers {
+  flex: 0 0 230px;
+  width: 230px;
+  padding: 18px 12px;
+  overflow-y: auto;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+
+.layers h2 {
+  margin: 0 4px 6px;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.layers-hint {
+  margin: 0 4px 12px;
+  font-size: 11px;
+}
+
+.layers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.layer-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 4px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.layer-row:hover {
+  background: var(--panel-2);
+}
+
+.layer-row.selected {
+  background: rgba(108, 99, 255, 0.22);
+  border-color: rgba(108, 99, 255, 0.5);
+}
+
+.layer-row.child {
+  margin-left: 16px;
+}
+
+.layer-row.dragging {
+  opacity: 0.4;
+}
+
+.layer-row.drop-target {
+  border-color: var(--accent-light);
+}
+
+.layer-row.is-hidden .layer-name {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+.layer-btn {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.layer-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.layer-btn.on {
+  color: var(--accent-light);
+}
+
+.layer-icon {
+  flex: 0 0 20px;
+  width: 20px;
+  color: var(--accent-light);
+  font-size: 13px;
+  text-align: center;
+}
+
+.layer-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.layer-name-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 3px 6px;
+  font-size: 12px;
+}
+
 /* ---------- Properties panel ---------- */
 
 .properties {
@@ -459,9 +623,25 @@ input[type="color"] {
 
 /* ---------- Small screens ---------- */
 
+@media (max-width: 1100px) {
+  .layers {
+    flex-basis: 190px;
+    width: 190px;
+  }
+}
+
 @media (max-width: 820px) {
   .layout {
     flex-direction: column;
+  }
+
+  .layers {
+    flex: 0 0 auto;
+    width: 100%;
+    max-height: 22vh;
+    padding: 10px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
   }
 
   .properties {

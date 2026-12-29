@@ -34,6 +34,8 @@
 
     <button type="button" id="addFrameBtn" class="btn primary">+ Frame</button>
     <button type="button" id="addRectBtn" class="btn">+ Rectangle</button>
+    <button type="button" id="addCircleBtn" class="btn">+ Circle</button>
+    <button type="button" id="addTextBtn" class="btn">+ Text</button>
 
     <span class="toolbar-spacer"></span>
 
@@ -51,8 +53,14 @@
     </div>
   </header>
 
-  <!-- Canvas on the left, properties on the right -->
+  <!-- Layers on the left, canvas in the middle, properties on the right -->
   <main class="layout">
+    <aside class="layers" aria-label="Layers">
+      <h2>Layers</h2>
+      <p class="muted layers-hint">Click to select. Drag rows to change order.</p>
+      <div id="layersList" class="layers-list"></div>
+    </aside>
+
     <section class="canvas-panel" aria-label="Design canvas">
       <div id="emptyHint" class="empty-hint">
         <div class="empty-phone" aria-hidden="true"></div>
@@ -110,6 +118,24 @@
                  placeholder="#6C63FF" aria-label="Hex color">
         </div>
         <p id="colorError" class="error hidden">Use a hex color like #6C63FF.</p>
+
+        <!-- Text options: shown only when a Text item is selected -->
+        <div id="textFields" class="hidden">
+          <label class="field-label" for="propText">Text</label>
+          <textarea id="propText" rows="2" maxlength="200" spellcheck="false"
+                    placeholder="Type your text"></textarea>
+          <div class="row two">
+            <label>Font size
+              <input id="propFontSize" type="number" min="6" max="400" step="1">
+            </label>
+          </div>
+          <div class="color-row">
+            <input id="propTextColorWheel" type="color" aria-label="Text color wheel">
+            <input id="propTextColorHex" type="text" maxlength="7" spellcheck="false"
+                   placeholder="#000000" aria-label="Text color hex">
+          </div>
+          <p id="textColorError" class="error hidden">Use a hex color like #000000.</p>
+        </div>
 
         <div class="row two">
           <button type="button" id="frontBtn" class="btn">Bring to front</button>
