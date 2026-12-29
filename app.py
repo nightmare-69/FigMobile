@@ -1,0 +1,201 @@
+"""Flask server for Mobile UI Editor.
+
+Start it with:  python app.py
+Then open:      http://127.0.0.1:5000
+"""
+
+from io import BytesIO
+import json
+import re
+
+from flask import Flask, Response, jsonify, render_template, request, send_file
+from PIL import Image, ImageDraw
+
+from brain import Brain
+
+app = Flask(__name__)
+brain = Brain()  # One design in memory for this small learning app.
+
+
+# ---------------------------------------------------------------------------
+# Pillow export helpers
+# ---------------------------------------------------------------------------
+
+def _hex_to_rgba(color, opacity):
+    """Turn '#6C63FF' and opacity 100 into (r, g, b, 255)."""
+    color = color.lstrip("#")
+    red, green, blue = (int(color[i:i + 2], 16) for i in (0, 2, 4))
+    return (red, green, blue, round(255 * opacity / 100))
+
+
+def _draw_rounded(canvas, x, y, width, height, radius, color, opacity):
+    """Draw one rounded rectangle on a separate layer, then blend it on the canvas."""
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    box = (x, y, x + width - 1, y + height - 1)
+    safe_radius = min(radius, width // 2, height // 2)
+    ImageDraw.Draw(layer).rounded_rectangle(
+        box, radius=safe_radius, fill=_hex_to_rgba(color, opacity)
+    )
+    return Image.alpha_composite(canvas, layer)
+
+
+def render_frame(frame, shapes, fmt):
+    """Make a PNG or JPEG image of one frame and its rectangles."""
+    width, height = frame["width"], frame["height"]
+    canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+
+    # 1. Draw the frame background first.
+    canvas = _draw_rounded(
+        canvas, 0, 0, width, height,
+        frame["radius"], frame["color"], frame["opacity"]
+    )
+
+    # 2. Draw rectangles from back to front (small z first).
+    children = sorted(
+        (shape for shape in shapes if shape["parent"] == frame["id"]),
+        key=lambda shape: (shape["z"], shape["id"]),
+    )
+    for child in children:
+        # Keep the drawing inside the frame even if the data has old values.
+        x = max(0, min(child["x"], width - 1))
+        y = max(0, min(child["y"], height - 1))
+        child_width = max(1, min(child["width"], width - x))
+        child_height = max(1, min(child["height"], height - y))
+        canvas = _draw_rounded(
+            canvas, x, y, child_width, child_height,
+            child["radius"], child["color"], child["opacity"]
+        )
+
+    output = BytesIO()
+    if fmt == "png":
+        # PNG keeps transparency outside rounded corners.
+        canvas.save(output, format="PNG")
+    else:
+        # JPEG has no transparency, so put the frame on a white background.
+        white = Image.new("RGBA", canvas.size, (255, 255, 255, 255))
+        flat = Image.alpha_composite(white, canvas).convert("RGB")
+        flat.save(output, format="JPEG", quality=95)
+
+    output.seek(0)
+    return output
+
+
+def _file_stem(name):
+    """Make a safe file name from a frame name."""
+    stem = re.sub(r"[^a-zA-Z0-9]+", "-", name).strip("-").lower()
+    return stem[:40] or "frame"
+
+
+def _json_object():
+    """Read a JSON object from the request, or stop with a clear error."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise ValueError("Send a JSON object.")
+    return data
+
+
+# ---------------------------------------------------------------------------
+# Errors become JSON messages that the browser can show.
+# ---------------------------------------------------------------------------
+
+@app.errorhandler(ValueError)
+def handle_bad_value(error):
+    return jsonify({"error": str(error)}), 400
+
+
+@app.errorhandler(KeyError)
+def handle_missing_shape(error):
+    message = error.args[0] if error.args else "Shape not found."
+    return jsonify({"error": str(message)}), 404
+
+
+# ---------------------------------------------------------------------------
+# Pages and API routes
+# ---------------------------------------------------------------------------
+
+@app.get("/")
+def index():
+    return render_template("index.html")
+
+
+@app.get("/api/shapes")
+def get_shapes():
+    """Return all shapes, from back to front."""
+    return jsonify(brain.list_shapes())
+
+
+@app.post("/api/shapes")
+def add_shape():
+    """Add a frame or a rectangle."""
+    shape = brain.add_shape(_json_object())
+    return jsonify(shape), 201
+
+
+@app.put("/api/shapes/<int:shape_id>")
+def update_shape(shape_id):
+    """Change position, size, style or name."""
+    shape = brain.update_shape(shape_id, _json_object())
+    return jsonify(shape)
+
+
+@app.post("/api/shapes/<int:shape_id>/front")
+def bring_to_front(shape_id):
+    return jsonify(brain.bring_to_front(shape_id))
+
+
+@app.post("/api/shapes/<int:shape_id>/back")
+def send_to_back(shape_id):
+    return jsonify(brain.send_to_back(shape_id))
+
+
+@app.delete("/api/shapes/<int:shape_id>")
+def delete_shape(shape_id):
+    deleted_ids = brain.delete_shape(shape_id)
+    return jsonify({"deleted": deleted_ids})
+
+
+@app.get("/api/export/<int:frame_id>")
+def export_frame(frame_id):
+    """Download one frame as PNG or JPEG."""
+    fmt = request.args.get("format", "png").lower()
+    if fmt == "jpeg":
+        fmt = "jpg"
+    if fmt not in ("png", "jpg"):
+        raise ValueError("Format must be png or jpg.")
+
+    frame = brain.get_shape(frame_id)
+    if frame["type"] != "frame":
+        raise ValueError("Only a frame can be exported.")
+
+    image = render_frame(frame, brain.list_shapes(), fmt)
+    filename = _file_stem(frame["name"]) + "." + fmt
+    mimetype = "image/png" if fmt == "png" else "image/jpeg"
+    return send_file(
+        image, mimetype=mimetype, as_attachment=True, download_name=filename
+    )
+
+
+@app.get("/api/save")
+def save_design():
+    """Download the whole design as a JSON file."""
+    payload = json.dumps({"version": 1, "shapes": brain.list_shapes()}, indent=2)
+    return Response(
+        payload,
+        mimetype="application/json",
+        headers={"Content-Disposition": 'attachment; filename="design.json"'},
+    )
+
+
+@app.post("/api/load")
+def load_design():
+    """Replace the design with JSON from a saved file."""
+    raw = request.get_json(silent=True)
+    if raw is None:
+        raise ValueError("Send a JSON design file.")
+    saved = brain.load_shapes(raw)
+    return jsonify({"shapes": saved})
+
+
+if __name__ == "__main__":
+    # use_reloader=False avoids a second Python process in some Windows terminals.
+    app.run(host="127.0.0.1", port=5000, debug=True, use_reloader=False)

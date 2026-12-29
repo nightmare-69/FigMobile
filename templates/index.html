@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mobile UI Editor</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+  <!-- Top toolbar -->
+  <header class="toolbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      Mobile UI Editor
+    </div>
+
+    <div class="toolbar-group">
+      <label for="preset">Frame size</label>
+      <select id="preset">
+        <option value="iphone14">iPhone 14 (390 × 844)</option>
+        <option value="android">Android (412 × 915)</option>
+        <option value="custom">Custom</option>
+      </select>
+    </div>
+
+    <!-- Only shown when "Custom" is selected -->
+    <div class="toolbar-group hidden" id="customSize">
+      <label for="customWidth">W</label>
+      <input id="customWidth" type="number" min="100" max="2000" step="1" value="360">
+      <label for="customHeight">H</label>
+      <input id="customHeight" type="number" min="100" max="2000" step="1" value="780">
+    </div>
+
+    <button type="button" id="addFrameBtn" class="btn primary">+ Frame</button>
+    <button type="button" id="addRectBtn" class="btn">+ Rectangle</button>
+
+    <span class="toolbar-spacer"></span>
+
+    <button type="button" id="saveBtn" class="btn">Save design</button>
+    <button type="button" id="loadBtn" class="btn">Load design</button>
+    <input type="file" id="loadFile" accept=".json,application/json" hidden>
+
+    <div class="toolbar-group">
+      <label for="exportFormat">Format</label>
+      <select id="exportFormat">
+        <option value="png">PNG</option>
+        <option value="jpg">JPEG</option>
+      </select>
+      <button type="button" id="exportBtn" class="btn">Export frame</button>
+    </div>
+  </header>
+
+  <!-- Canvas on the left, properties on the right -->
+  <main class="layout">
+    <section class="canvas-panel" aria-label="Design canvas">
+      <div id="emptyHint" class="empty-hint">
+        <div class="empty-phone" aria-hidden="true"></div>
+        <h2>Start with a frame</h2>
+        <p>Pick a size above, then click <strong>+ Frame</strong>.<br>
+           Add rectangles inside it and build your mobile screen.</p>
+      </div>
+      <div class="canvas-scroll">
+        <div id="workspace" class="workspace"></div>
+      </div>
+    </section>
+
+    <aside class="properties" aria-label="Properties">
+      <h2>Properties</h2>
+      <p id="noSelection" class="muted">
+        Select a frame or rectangle on the canvas to change its style.
+      </p>
+
+      <form id="propsForm" class="hidden" autocomplete="off">
+        <div class="selection-head">
+          <span id="selectedType" class="badge">Frame</span>
+          <span id="selectedName" title=""></span>
+        </div>
+
+        <div class="row two">
+          <label>X
+            <input id="propX" type="number" step="1">
+          </label>
+          <label>Y
+            <input id="propY" type="number" step="1">
+          </label>
+        </div>
+        <div class="row two">
+          <label>Width
+            <input id="propW" type="number" min="10" step="1">
+          </label>
+          <label>Height
+            <input id="propH" type="number" min="10" step="1">
+          </label>
+        </div>
+
+        <label class="field-label" for="propRadius">
+          Border radius <span id="radiusValue">0</span>
+        </label>
+        <input id="propRadius" type="range" min="0" max="100" step="1">
+
+        <label class="field-label" for="propOpacity">
+          Opacity <span id="opacityValue">100%</span>
+        </label>
+        <input id="propOpacity" type="range" min="0" max="100" step="1">
+
+        <div class="color-row">
+          <input id="propColorWheel" type="color" aria-label="Color wheel">
+          <input id="propColorHex" type="text" maxlength="7" spellcheck="false"
+                 placeholder="#6C63FF" aria-label="Hex color">
+        </div>
+        <p id="colorError" class="error hidden">Use a hex color like #6C63FF.</p>
+
+        <div class="row two">
+          <button type="button" id="frontBtn" class="btn">Bring to front</button>
+          <button type="button" id="backBtn" class="btn">Send to back</button>
+        </div>
+
+        <button type="button" id="deleteBtn" class="btn danger">Delete</button>
+        <p id="sizeHint" class="hint"></p>
+      </form>
+    </aside>
+  </main>
+
+  <!-- Small message bar at the bottom -->
+  <footer class="statusbar">
+    <span id="status">Ready.</span>
+  </footer>
+
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
