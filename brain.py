@@ -96,6 +96,13 @@ class Brain:
         # Color variables: list of {id, name, value}. Shapes can reference
         # a variable instead of storing a direct hex color.
         self.color_variables = []
+        # Components: list of {id, name, source_shape}. Component definitions
+        # that can be instantiated as component instances.
+        self.components = []
+        self._next_comp_id = 1
+        # Component instance overrides: dict mapping instance_id -> {field: value}
+        # Overrides allow instances to customize text, fill color, etc.
+        self.instance_overrides = {}
         # Undo / redo stacks. Each entry is (shapes_copy, next_id) of a past state.
         self._history = []      # Past states, most recent last.
         self._redo_stack = []   # Undone states, most recent last.
@@ -336,12 +343,55 @@ class Brain:
             "flip_v": _to_bool(data.get("flip_v", False), "flip_v"),
             "parent_align_h": data.get("parent_align_h", "left") if data.get("parent_align_h") in ("left", "center", "right") else "left",
             "parent_align_v": data.get("parent_align_v", "top") if data.get("parent_align_v") in ("top", "center", "bottom") else "top",
+            # Appearance
+            "blend_mode": data.get("blend_mode", "normal") if data.get("blend_mode") in ("normal", "multiply", "screen", "overlay", "darken", "lighten") else "normal",
+            "link_corners": _to_bool(data.get("link_corners", False), "link_corners"),
+            "fill_type": data.get("fill_type", "solid") if data.get("fill_type") in ("solid", "linear", "radial") else "solid",
+            # Stroke
+            "stroke_position": data.get("stroke_position", "inside") if data.get("stroke_position") in ("inside", "center", "outside") else "inside",
+            "stroke_style": data.get("stroke_style", "solid") if data.get("stroke_style") in ("solid", "dashed") else "solid",
+            "stroke_top": _to_bool(data.get("stroke_top", True), "stroke_top"),
+            "stroke_right": _to_bool(data.get("stroke_right", True), "stroke_right"),
+            "stroke_bottom": _to_bool(data.get("stroke_bottom", True), "stroke_bottom"),
+            "stroke_left": _to_bool(data.get("stroke_left", True), "stroke_left"),
+            # Effects
+            "inner_shadow": _to_bool(data.get("inner_shadow", False), "inner_shadow"),
+            "layer_blur": _clamp(_to_int(data.get("layer_blur", 0), "layer_blur"), 0, 50),
+            "background_blur": _clamp(_to_int(data.get("background_blur", 0), "background_blur"), 0, 50),
+            # Text
+            "font_family": data.get("font_family", "Segoe UI") if data.get("font_family") in ("Segoe UI", "Inter", "Roboto", "Helvetica", "Arial", "Georgia", "Times New Roman", "Courier New") else "Segoe UI",
+            "line_height": _clamp(_to_int(data.get("line_height", 0), "line_height"), 0, 500) if data.get("line_height") is not None else None,
+            "letter_spacing": _clamp(_to_int(data.get("letter_spacing", 0), "letter_spacing"), -100, 100) if data.get("letter_spacing") is not None else None,
+            "text_case": data.get("text_case", "none") if data.get("text_case") in ("none", "upper", "lower", "title") else "none",
+            "text_decoration": data.get("text_decoration", "none") if data.get("text_decoration") in ("none", "underline", "line-through") else "none",
+            "text_resizing": data.get("text_resizing", "auto") if data.get("text_resizing") in ("auto", "fixed") else "auto",
+            "max_lines": _clamp(_to_int(data.get("max_lines", 0), "max_lines"), 1, 100) if data.get("max_lines") is not None else None,
+            # Auto Layout
+            "auto_layout_enabled": _to_bool(data.get("auto_layout_enabled", False), "auto_layout_enabled"),
+            "auto_layout_direction": data.get("auto_layout_direction", "vertical") if data.get("auto_layout_direction") in ("vertical", "horizontal") else "vertical",
+            "auto_layout_gap": _clamp(_to_int(data.get("auto_layout_gap", 10), "auto_layout_gap"), 0, 500),
+            "auto_layout_padding_top": _clamp(_to_int(data.get("auto_layout_padding_top", 0), "auto_layout_padding_top"), 0, 500),
+            "auto_layout_padding_right": _clamp(_to_int(data.get("auto_layout_padding_right", 0), "auto_layout_padding_right"), 0, 500),
+            "auto_layout_padding_bottom": _clamp(_to_int(data.get("auto_layout_padding_bottom", 0), "auto_layout_padding_bottom"), 0, 500),
+            "auto_layout_padding_left": _clamp(_to_int(data.get("auto_layout_padding_left", 0), "auto_layout_padding_left"), 0, 500),
+            "auto_layout_align": data.get("auto_layout_align", "start") if data.get("auto_layout_align") in ("start", "center", "end") else "start",
+            # Child sizing mode inside auto-layout frames
+            "auto_layout_resizing_h": data.get("auto_layout_resizing_h", "fixed") if data.get("auto_layout_resizing_h") in ("fixed", "hug", "fill") else "fixed",
+            "auto_layout_resizing_v": data.get("auto_layout_resizing_v", "fixed") if data.get("auto_layout_resizing_v") in ("fixed", "hug", "fill") else "fixed",
+            # Component instance fields
+            "component_id": data.get("component_id", None),
+            "overrides": data.get("overrides", None),
         }
 
         # Remember the state before this change, so the user can undo it.
         self._push_history()
         self.shapes.append(shape)
         self._next_id += 1
+        # Apply auto-layout if this shape is inside an auto-layout frame.
+        if shape.get("parent"):
+            parent = self._find(shape["parent"])
+            if parent and parent.get("auto_layout_enabled"):
+                self.apply_auto_layout(parent["id"])
         return copy.deepcopy(shape)
 
     # ---------- Update ----------
@@ -448,6 +498,86 @@ class Brain:
         if "parent_align_v" in changes:
             value = changes["parent_align_v"]
             updated["parent_align_v"] = value if value in ("top", "center", "bottom") else updated["parent_align_v"]
+        # Appearance
+        if "blend_mode" in changes:
+            value = changes["blend_mode"]
+            updated["blend_mode"] = value if value in ("normal", "multiply", "screen", "overlay", "darken", "lighten") else updated["blend_mode"]
+        if "link_corners" in changes:
+            updated["link_corners"] = _to_bool(changes["link_corners"], "link_corners")
+        if "fill_type" in changes:
+            value = changes["fill_type"]
+            updated["fill_type"] = value if value in ("solid", "linear", "radial") else updated["fill_type"]
+        # Stroke
+        if "stroke_position" in changes:
+            value = changes["stroke_position"]
+            updated["stroke_position"] = value if value in ("inside", "center", "outside") else updated["stroke_position"]
+        if "stroke_style" in changes:
+            value = changes["stroke_style"]
+            updated["stroke_style"] = value if value in ("solid", "dashed") else updated["stroke_style"]
+        if "stroke_top" in changes:
+            updated["stroke_top"] = _to_bool(changes["stroke_top"], "stroke_top")
+        if "stroke_right" in changes:
+            updated["stroke_right"] = _to_bool(changes["stroke_right"], "stroke_right")
+        if "stroke_bottom" in changes:
+            updated["stroke_bottom"] = _to_bool(changes["stroke_bottom"], "stroke_bottom")
+        if "stroke_left" in changes:
+            updated["stroke_left"] = _to_bool(changes["stroke_left"], "stroke_left")
+        # Effects
+        if "inner_shadow" in changes:
+            updated["inner_shadow"] = _to_bool(changes["inner_shadow"], "inner_shadow")
+        if "layer_blur" in changes:
+            updated["layer_blur"] = _clamp(_to_int(changes["layer_blur"], "layer_blur"), 0, 50)
+        if "background_blur" in changes:
+            updated["background_blur"] = _clamp(_to_int(changes["background_blur"], "background_blur"), 0, 50)
+        # Text
+        if "font_family" in changes:
+            value = changes["font_family"]
+            updated["font_family"] = value if value in ("Segoe UI", "Inter", "Roboto", "Helvetica", "Arial", "Georgia", "Times New Roman", "Courier New") else updated["font_family"]
+        if "line_height" in changes:
+            updated["line_height"] = _clamp(_to_int(changes["line_height"], "line_height"), 0, 500) if changes["line_height"] is not None else None
+        if "letter_spacing" in changes:
+            updated["letter_spacing"] = _clamp(_to_int(changes["letter_spacing"], "letter_spacing"), -100, 100) if changes["letter_spacing"] is not None else None
+        if "text_case" in changes:
+            value = changes["text_case"]
+            updated["text_case"] = value if value in ("none", "upper", "lower", "title") else updated["text_case"]
+        if "text_decoration" in changes:
+            value = changes["text_decoration"]
+            updated["text_decoration"] = value if value in ("none", "underline", "line-through") else updated["text_decoration"]
+        if "text_resizing" in changes:
+            value = changes["text_resizing"]
+            updated["text_resizing"] = value if value in ("auto", "fixed") else updated["text_resizing"]
+        if "max_lines" in changes:
+            updated["max_lines"] = _clamp(_to_int(changes["max_lines"], "max_lines"), 1, 100) if changes["max_lines"] is not None else None
+        # Auto Layout
+        if "auto_layout_enabled" in changes:
+            updated["auto_layout_enabled"] = _to_bool(changes["auto_layout_enabled"], "auto_layout_enabled")
+        if "auto_layout_direction" in changes:
+            value = changes["auto_layout_direction"]
+            updated["auto_layout_direction"] = value if value in ("vertical", "horizontal") else updated["auto_layout_direction"]
+        if "auto_layout_gap" in changes:
+            updated["auto_layout_gap"] = _clamp(_to_int(changes["auto_layout_gap"], "auto_layout_gap"), 0, 500)
+        if "auto_layout_padding_top" in changes:
+            updated["auto_layout_padding_top"] = _clamp(_to_int(changes["auto_layout_padding_top"], "auto_layout_padding_top"), 0, 500)
+        if "auto_layout_padding_right" in changes:
+            updated["auto_layout_padding_right"] = _clamp(_to_int(changes["auto_layout_padding_right"], "auto_layout_padding_right"), 0, 500)
+        if "auto_layout_padding_bottom" in changes:
+            updated["auto_layout_padding_bottom"] = _clamp(_to_int(changes["auto_layout_padding_bottom"], "auto_layout_padding_bottom"), 0, 500)
+        if "auto_layout_padding_left" in changes:
+            updated["auto_layout_padding_left"] = _clamp(_to_int(changes["auto_layout_padding_left"], "auto_layout_padding_left"), 0, 500)
+        if "auto_layout_align" in changes:
+            value = changes["auto_layout_align"]
+            updated["auto_layout_align"] = value if value in ("start", "center", "end") else updated["auto_layout_align"]
+        if "auto_layout_resizing_h" in changes:
+            value = changes["auto_layout_resizing_h"]
+            updated["auto_layout_resizing_h"] = value if value in ("fixed", "hug", "fill") else updated["auto_layout_resizing_h"]
+        if "auto_layout_resizing_v" in changes:
+            value = changes["auto_layout_resizing_v"]
+            updated["auto_layout_resizing_v"] = value if value in ("fixed", "hug", "fill") else updated["auto_layout_resizing_v"]
+        # Component instance fields
+        if "component_id" in changes:
+            updated["component_id"] = changes["component_id"]
+        if "overrides" in changes:
+            updated["overrides"] = changes["overrides"]
         # Unknown fields are ignored.
 
         # A circle always keeps radius 50.
@@ -547,7 +677,98 @@ class Brain:
                 child["x"] = min(child["x"], updated["width"] - child["width"])
                 child["y"] = min(child["y"], updated["height"] - child["height"])
 
+        # Apply auto-layout to children if the frame has auto-layout enabled.
+        if record and updated["type"] == "frame" and updated.get("auto_layout_enabled"):
+            self.apply_auto_layout(updated["id"])
+        # Apply auto-layout to the parent frame if this child is inside one.
+        if record:
+            parent_id = updated.get("parent")
+            if parent_id:
+                parent = self._find(parent_id)
+                if parent and parent.get("auto_layout_enabled"):
+                    self.apply_auto_layout(parent_id)
+
         return copy.deepcopy(updated)
+
+    def apply_auto_layout(self, frame_id):
+        """Position children inside an auto-layout frame based on direction, gap, padding, alignment."""
+        frame = self._find(frame_id)
+        if not frame or not frame.get("auto_layout_enabled"):
+            return
+
+        direction = frame["auto_layout_direction"]
+        gap = frame["auto_layout_gap"]
+        pad_t = frame["auto_layout_padding_top"]
+        pad_r = frame["auto_layout_padding_right"]
+        pad_b = frame["auto_layout_padding_bottom"]
+        pad_l = frame["auto_layout_padding_left"]
+        align = frame["auto_layout_align"]
+
+        children = sorted(
+            [s for s in self.shapes if s["parent"] == frame_id and s.get("visible", True)],
+            key=lambda s: (s["z"], s["id"]),
+        )
+        if not children:
+            return
+
+        if direction == "vertical":
+            # Stack children vertically.
+            y = pad_t
+            max_width = 0
+            for child in children:
+                # Apply hug/fill resizing.
+                w = child["width"]
+                h = child["height"]
+                if child.get("auto_layout_resizing_h") == "fill":
+                    w = frame["width"] - pad_l - pad_r
+                if child.get("auto_layout_resizing_v") == "hug":
+                    h = child["height"]  # Keep as-is (hug contents).
+
+                # Horizontal alignment.
+                if align == "center":
+                    x = pad_l + (frame["width"] - pad_l - pad_r - w) // 2
+                elif align == "end":
+                    x = pad_l + (frame["width"] - pad_l - pad_r - w)
+                else:  # start
+                    x = pad_l
+
+                x = max(pad_l, min(x, frame["width"] - pad_r - w))
+                y = max(pad_t, min(y, frame["height"] - pad_b - h))
+
+                self.update_shape(child["id"], {
+                    "x": x, "y": y, "width": w, "height": h,
+                }, record=False)
+                y += h + gap
+                max_width = max(max_width, w)
+
+        else:  # horizontal
+            # Stack children horizontally.
+            x = pad_l
+            max_height = 0
+            for child in children:
+                w = child["width"]
+                h = child["height"]
+                if child.get("auto_layout_resizing_v") == "fill":
+                    h = frame["height"] - pad_t - pad_b
+                if child.get("auto_layout_resizing_h") == "hug":
+                    w = child["width"]  # Keep as-is.
+
+                # Vertical alignment.
+                if align == "center":
+                    y = pad_t + (frame["height"] - pad_t - pad_b - h) // 2
+                elif align == "end":
+                    y = pad_t + (frame["height"] - pad_t - pad_b - h)
+                else:  # start
+                    y = pad_t
+
+                x = max(pad_l, min(x, frame["width"] - pad_r - w))
+                y = max(pad_t, min(y, frame["height"] - pad_b - h))
+
+                self.update_shape(child["id"], {
+                    "x": x, "y": y, "width": w, "height": h,
+                }, record=False)
+                x += w + gap
+                max_height = max(max_height, h)
 
     # ---------- Layer order ----------
 
@@ -698,6 +919,80 @@ class Brain:
         # get_color_value() will fall back to the shape's own color field.
         return copy.deepcopy(var)
 
+    # ---------- Components ----------
+
+    def list_components(self):
+        """Return all component definitions."""
+        return copy.deepcopy(self.components)
+
+    def create_component(self, name, shape_id):
+        """Create a component definition from an existing shape.
+        The source shape becomes a component instance."""
+        shape = self.get_shape(shape_id)
+        if not shape:
+            raise KeyError("Shape not found.")
+        comp = {
+            "id": self._next_comp_id,
+            "name": name or f"Component {self._next_comp_id}",
+            "source": copy.deepcopy(shape),
+        }
+        self._next_comp_id += 1
+        self.components.append(comp)
+        # Mark the source shape as a component instance.
+        self.update_shape(shape_id, {
+            "component_id": comp["id"],
+        }, record=False)
+        return copy.deepcopy(comp)
+
+    def delete_component(self, comp_id):
+        """Delete a component and unlink all its instances."""
+        comp = None
+        for c in self.components:
+            if c["id"] == comp_id:
+                comp = c
+                break
+        if comp is None:
+            raise KeyError("Component not found.")
+        # Unlink all instances of this component.
+        for shape in self.shapes:
+            if shape.get("component_id") == comp_id:
+                shape["component_id"] = None
+                shape["overrides"] = None
+        self.components = [c for c in self.components if c["id"] != comp_id]
+        return copy.deepcopy(comp)
+
+    def create_instance(self, comp_id, parent_id, x, y, width, height):
+        """Create a component instance inside a frame."""
+        comp = None
+        for c in self.components:
+            if c["id"] == comp_id:
+                comp = c
+                break
+        if comp is None:
+            raise KeyError("Component not found.")
+        parent = self._find(parent_id)
+        if parent is None or parent["type"] != "frame":
+            raise ValueError("Parent must be a frame.")
+        # Use the component source as a template, override position/parent.
+        data = copy.deepcopy(comp["source"])
+        data["parent"] = parent_id
+        data["x"] = x
+        data["y"] = y
+        data["width"] = width
+        data["height"] = height
+        data["component_id"] = comp_id
+        data["overrides"] = None
+        return self.add_shape(data)
+
+    def apply_override(self, instance_id, field, value):
+        """Apply an override to a component instance (e.g. text, fill color)."""
+        shape = self.get_shape(instance_id)
+        if not shape or not shape.get("component_id"):
+            raise KeyError("Not a component instance.")
+        overrides = shape.get("overrides") or {}
+        overrides[field] = value
+        return self.update_shape(instance_id, {"overrides": overrides})
+
     def get_color_value(self, shape):
         """Resolve the effective color for a shape.
         If the shape references a color variable, return that variable's value.
@@ -822,6 +1117,43 @@ class Brain:
                     "flip_v": _to_bool(raw.get("flip_v", False), "flip_v"),
                     "parent_align_h": raw.get("parent_align_h", "left") if raw.get("parent_align_h") in ("left", "center", "right") else "left",
                     "parent_align_v": raw.get("parent_align_v", "top") if raw.get("parent_align_v") in ("top", "center", "bottom") else "top",
+                    # Appearance
+                    "blend_mode": raw.get("blend_mode", "normal") if raw.get("blend_mode") in ("normal", "multiply", "screen", "overlay", "darken", "lighten") else "normal",
+                    "link_corners": _to_bool(raw.get("link_corners", False), "link_corners"),
+                    "fill_type": raw.get("fill_type", "solid") if raw.get("fill_type") in ("solid", "linear", "radial") else "solid",
+                    # Stroke
+                    "stroke_position": raw.get("stroke_position", "inside") if raw.get("stroke_position") in ("inside", "center", "outside") else "inside",
+                    "stroke_style": raw.get("stroke_style", "solid") if raw.get("stroke_style") in ("solid", "dashed") else "solid",
+                    "stroke_top": _to_bool(raw.get("stroke_top", True), "stroke_top"),
+                    "stroke_right": _to_bool(raw.get("stroke_right", True), "stroke_right"),
+                    "stroke_bottom": _to_bool(raw.get("stroke_bottom", True), "stroke_bottom"),
+                    "stroke_left": _to_bool(raw.get("stroke_left", True), "stroke_left"),
+                    # Effects
+                    "inner_shadow": _to_bool(raw.get("inner_shadow", False), "inner_shadow"),
+                    "layer_blur": _clamp(_to_int(raw.get("layer_blur", 0), "layer_blur"), 0, 50),
+                    "background_blur": _clamp(_to_int(raw.get("background_blur", 0), "background_blur"), 0, 50),
+                    # Text
+                    "font_family": raw.get("font_family", "Segoe UI") if raw.get("font_family") in ("Segoe UI", "Inter", "Roboto", "Helvetica", "Arial", "Georgia", "Times New Roman", "Courier New") else "Segoe UI",
+                    "line_height": _clamp(_to_int(raw.get("line_height", 0), "line_height"), 0, 500) if raw.get("line_height") is not None else None,
+                    "letter_spacing": _clamp(_to_int(raw.get("letter_spacing", 0), "letter_spacing"), -100, 100) if raw.get("letter_spacing") is not None else None,
+                    "text_case": raw.get("text_case", "none") if raw.get("text_case") in ("none", "upper", "lower", "title") else "none",
+                    "text_decoration": raw.get("text_decoration", "none") if raw.get("text_decoration") in ("none", "underline", "line-through") else "none",
+                    "text_resizing": raw.get("text_resizing", "auto") if raw.get("text_resizing") in ("auto", "fixed") else "auto",
+                    "max_lines": _clamp(_to_int(raw.get("max_lines", 0), "max_lines"), 1, 100) if raw.get("max_lines") is not None else None,
+                    # Auto Layout
+                    "auto_layout_enabled": _to_bool(raw.get("auto_layout_enabled", False), "auto_layout_enabled"),
+                    "auto_layout_direction": raw.get("auto_layout_direction", "vertical") if raw.get("auto_layout_direction") in ("vertical", "horizontal") else "vertical",
+                    "auto_layout_gap": _clamp(_to_int(raw.get("auto_layout_gap", 10), "auto_layout_gap"), 0, 500),
+                    "auto_layout_padding_top": _clamp(_to_int(raw.get("auto_layout_padding_top", 0), "auto_layout_padding_top"), 0, 500),
+                    "auto_layout_padding_right": _clamp(_to_int(raw.get("auto_layout_padding_right", 0), "auto_layout_padding_right"), 0, 500),
+                    "auto_layout_padding_bottom": _clamp(_to_int(raw.get("auto_layout_padding_bottom", 0), "auto_layout_padding_bottom"), 0, 500),
+                    "auto_layout_padding_left": _clamp(_to_int(raw.get("auto_layout_padding_left", 0), "auto_layout_padding_left"), 0, 500),
+                    "auto_layout_align": raw.get("auto_layout_align", "start") if raw.get("auto_layout_align") in ("start", "center", "end") else "start",
+                    "auto_layout_resizing_h": raw.get("auto_layout_resizing_h", "fixed") if raw.get("auto_layout_resizing_h") in ("fixed", "hug", "fill") else "fixed",
+                    "auto_layout_resizing_v": raw.get("auto_layout_resizing_v", "fixed") if raw.get("auto_layout_resizing_v") in ("fixed", "hug", "fill") else "fixed",
+                    # Component instance fields
+                    "component_id": raw.get("component_id", None),
+                    "overrides": raw.get("overrides", None),
                 }
                 frames[shape_id] = frame
                 loaded.append(frame)
@@ -903,7 +1235,44 @@ class Brain:
                 "flip_v": _to_bool(raw.get("flip_v", False), "flip_v"),
                 "parent_align_h": raw.get("parent_align_h", "left") if raw.get("parent_align_h") in ("left", "center", "right") else "left",
                 "parent_align_v": raw.get("parent_align_v", "top") if raw.get("parent_align_v") in ("top", "center", "bottom") else "top",
-            })
+                    # Appearance
+                    "blend_mode": raw.get("blend_mode", "normal") if raw.get("blend_mode") in ("normal", "multiply", "screen", "overlay", "darken", "lighten") else "normal",
+                    "link_corners": _to_bool(raw.get("link_corners", False), "link_corners"),
+                    "fill_type": raw.get("fill_type", "solid") if raw.get("fill_type") in ("solid", "linear", "radial") else "solid",
+                    # Stroke
+                    "stroke_position": raw.get("stroke_position", "inside") if raw.get("stroke_position") in ("inside", "center", "outside") else "inside",
+                    "stroke_style": raw.get("stroke_style", "solid") if raw.get("stroke_style") in ("solid", "dashed") else "solid",
+                    "stroke_top": _to_bool(raw.get("stroke_top", True), "stroke_top"),
+                    "stroke_right": _to_bool(raw.get("stroke_right", True), "stroke_right"),
+                    "stroke_bottom": _to_bool(raw.get("stroke_bottom", True), "stroke_bottom"),
+                    "stroke_left": _to_bool(raw.get("stroke_left", True), "stroke_left"),
+                    # Effects
+                    "inner_shadow": _to_bool(raw.get("inner_shadow", False), "inner_shadow"),
+                    "layer_blur": _clamp(_to_int(raw.get("layer_blur", 0), "layer_blur"), 0, 50),
+                    "background_blur": _clamp(_to_int(raw.get("background_blur", 0), "background_blur"), 0, 50),
+                    # Text
+                    "font_family": raw.get("font_family", "Segoe UI") if raw.get("font_family") in ("Segoe UI", "Inter", "Roboto", "Helvetica", "Arial", "Georgia", "Times New Roman", "Courier New") else "Segoe UI",
+                    "line_height": _clamp(_to_int(raw.get("line_height", 0), "line_height"), 0, 500) if raw.get("line_height") is not None else None,
+                    "letter_spacing": _clamp(_to_int(raw.get("letter_spacing", 0), "letter_spacing"), -100, 100) if raw.get("letter_spacing") is not None else None,
+                    "text_case": raw.get("text_case", "none") if raw.get("text_case") in ("none", "upper", "lower", "title") else "none",
+                    "text_decoration": raw.get("text_decoration", "none") if raw.get("text_decoration") in ("none", "underline", "line-through") else "none",
+                    "text_resizing": raw.get("text_resizing", "auto") if raw.get("text_resizing") in ("auto", "fixed") else "auto",
+                    "max_lines": _clamp(_to_int(raw.get("max_lines", 0), "max_lines"), 1, 100) if raw.get("max_lines") is not None else None,
+                    # Auto Layout
+                    "auto_layout_enabled": _to_bool(raw.get("auto_layout_enabled", False), "auto_layout_enabled"),
+                    "auto_layout_direction": raw.get("auto_layout_direction", "vertical") if raw.get("auto_layout_direction") in ("vertical", "horizontal") else "vertical",
+                    "auto_layout_gap": _clamp(_to_int(raw.get("auto_layout_gap", 10), "auto_layout_gap"), 0, 500),
+                    "auto_layout_padding_top": _clamp(_to_int(raw.get("auto_layout_padding_top", 0), "auto_layout_padding_top"), 0, 500),
+                    "auto_layout_padding_right": _clamp(_to_int(raw.get("auto_layout_padding_right", 0), "auto_layout_padding_right"), 0, 500),
+                    "auto_layout_padding_bottom": _clamp(_to_int(raw.get("auto_layout_padding_bottom", 0), "auto_layout_padding_bottom"), 0, 500),
+                    "auto_layout_padding_left": _clamp(_to_int(raw.get("auto_layout_padding_left", 0), "auto_layout_padding_left"), 0, 500),
+                    "auto_layout_align": raw.get("auto_layout_align", "start") if raw.get("auto_layout_align") in ("start", "center", "end") else "start",
+                    "auto_layout_resizing_h": raw.get("auto_layout_resizing_h", "fixed") if raw.get("auto_layout_resizing_h") in ("fixed", "hug", "fill") else "fixed",
+                    "auto_layout_resizing_v": raw.get("auto_layout_resizing_v", "fixed") if raw.get("auto_layout_resizing_v") in ("fixed", "hug", "fill") else "fixed",
+                    # Component instance fields
+                    "component_id": raw.get("component_id", None),
+                    "overrides": raw.get("overrides", None),
+                })
 
         # Everything is valid. Replace the old design now.
         self.shapes = loaded

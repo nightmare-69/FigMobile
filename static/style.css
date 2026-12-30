@@ -7,7 +7,7 @@
   --line: #e0e0e0;      /* Borders (1px) */
   --text: #1d1d1f;      /* Primary text */
   --muted: #6e6e73;     /* Secondary text and labels */
-  --accent: #0a84ff;    /* Accent color (buttons, active tool, selection outline, slider fill) */
+  --accent: #0d99ff;    /* Accent color (buttons, active tool, selection outline, slider fill) */
   --accent-light: #e8f1fe; /* Selected layer row background */
   --danger: #ff3b30;
   --shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
@@ -244,7 +244,7 @@ select:focus-visible {
   overflow: hidden;
 }
 
-/* Left sidebar: Pages + Layers */
+/* Left sidebar: icon rail + Pages + Layers */
 .left-sidebar {
   flex: 0 0 260px;
   width: 260px;
@@ -254,6 +254,80 @@ select:focus-visible {
   flex-direction: column;
   overflow: hidden;
   flex-shrink: 0;
+  position: relative;
+}
+
+/* Icon rail on the far left */
+.icon-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 8px;
+  background: var(--panel-2);
+  border-right: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.icon-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+  width: 44px;
+  height: 44px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 10px;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.icon-btn:hover {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.icon-btn.active {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.icon-btn.active .icon {
+  color: #fff;
+}
+
+.icon-btn.small {
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+  font-size: 9px;
+}
+
+.icon {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.icon-label {
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.icon-btn.small .icon {
+  font-size: 14px;
+}
+
+.pages-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
 }
 
 .sidebar-section {
@@ -275,13 +349,13 @@ select:focus-visible {
   border-top: 1px solid var(--line);
 }
 
-/* Center canvas */
+/* Center canvas: dark gray background */
 .canvas-panel {
   position: relative;
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  background: var(--bg);
+  background: #1e1e1e;
 }
 
 .canvas-viewport {
@@ -297,9 +371,18 @@ select:focus-visible {
   right: 0;
   bottom: 0;
   overflow: auto;
-  background-color: var(--bg);
-  background-image: radial-gradient(#d2d2d7 1px, transparent 1px);
+  background-color: #1e1e1e;
+  background-image: radial-gradient(#3a3a3a 1px, transparent 1px);
   background-size: 20px 20px;
+}
+
+body.dark-mode .canvas-panel {
+  background: #1a1a1a;
+}
+
+body.dark-mode .canvas-scroll {
+  background-color: #1a1a1a;
+  background-image: radial-gradient(#3a3a3a 1px, transparent 1px);
 }
 
 .workspace {
@@ -782,8 +865,9 @@ body.dragging .frame-label {
 }
 
 .layer-row.selected {
-  background: var(--accent-light);
+  background: #3a4a6b;
   border-color: var(--accent);
+  color: #fff;
 }
 
 .layer-row.child {
@@ -1137,6 +1221,14 @@ input[type="range"] {
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
+}
+
+/* Page background panel (nothing selected) */
+#noSelectionProps {
+  margin-top: 12px;
+  padding: 10px 16px;
+  background: var(--panel-2);
+  border-radius: 6px;
 }
 
 .align-group {

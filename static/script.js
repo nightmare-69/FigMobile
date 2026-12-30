@@ -81,6 +81,81 @@ const variableSelect = $("variableSelect");
 const manageVarsBtn = $("manageVarsBtn");
 const propColorVar = $("propColorVar");
 
+// Icon rail and panel references.
+const iconRail = $("iconRail");
+const layersSection = $("layersSection");
+const assetsPanel = $("assetsPanel");
+const variablesPanel = $("variablesPanel");
+
+// Page background controls (shown when nothing is selected).
+const noSelectionProps = $("noSelectionProps");
+const propBgColorSwatch = $("propBgColorSwatch");
+const propBgColorHex = $("propBgColorHex");
+const propBgOpacity = $("propBgOpacity");
+const bgOpacityValue = $("bgOpacityValue");
+
+// Export section controls.
+const propExportFormat = $("propExportFormat");
+const propExportScale = $("propExportScale");
+const propExportSuffix = $("propExportSuffix");
+const exportSelectedBtn = $("exportSelectedBtn");
+
+// Component controls.
+const createComponentBtn = $("createComponentBtn");
+
+// Auto Layout controls.
+const propAutoLayout = $("propAutoLayout");
+const autoLayoutValue = $("autoLayoutValue");
+const autoLayoutFields = $("autoLayoutFields");
+const propAutoLayoutDirection = $("propAutoLayoutDirection");
+const propAutoLayoutGap = $("propAutoLayoutGap");
+const propAutoLayoutAlign = $("propAutoLayoutAlign");
+const propAutoLayoutPaddingTop = $("propAutoLayoutPaddingTop");
+const propAutoLayoutPaddingRight = $("propAutoLayoutPaddingRight");
+const propAutoLayoutPaddingBottom = $("propAutoLayoutPaddingBottom");
+const propAutoLayoutPaddingLeft = $("propAutoLayoutPaddingLeft");
+const propAutoLayoutResizingH = $("propAutoLayoutResizingH");
+const propAutoLayoutResizingV = $("propAutoLayoutResizingV");
+
+// Appearance controls.
+const propBlendMode = $("propBlendMode");
+const propVisible = $("propVisible");
+const visibilityValue = $("visibilityValue");
+const propLinkCorners = $("propLinkCorners");
+
+// Fill controls.
+const propFillType = $("propFillType");
+
+// Stroke controls.
+const propStrokePosition = $("propStrokePosition");
+const propStrokeStyle = $("propStrokeStyle");
+const propStrokeTop = $("propStrokeTop");
+const propStrokeRight = $("propStrokeRight");
+const propStrokeBottom = $("propStrokeBottom");
+const propStrokeLeft = $("propStrokeLeft");
+
+// Effects controls.
+const propInnerShadow = $("propInnerShadow");
+const innerShadowValue = $("innerShadowValue");
+const propLayerBlur = $("propLayerBlur");
+const layerBlurValue = $("layerBlurValue");
+const propBackgroundBlur = $("propBackgroundBlur");
+const backgroundBlurValue = $("backgroundBlurValue");
+
+// Text controls.
+const propFontFamily = $("propFontFamily");
+const propLineHeight = $("propLineHeight");
+const propLetterSpacing = $("propLetterSpacing");
+const propTextCase = $("propTextCase");
+const propTextDecoration = $("propTextDecoration");
+const propTextResizing = $("propTextResizing");
+const propMaxLines = $("propMaxLines");
+
+// Current active panel in the icon rail.
+let activePanel = "layers";
+let pageBgColor = "#1e1e1e"; // Default canvas background color (dark canvas).
+let pageBgOpacity = 100;
+
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
@@ -154,6 +229,7 @@ function addRecentColor(color) {
 
 function renderRecentColors() {
   const row = $("recentColors");
+  if (!row) return;
   row.textContent = "";
   const label = document.createElement("span");
   label.className = "field-label";
@@ -1101,6 +1177,103 @@ function renderVariableSelect() {
   }
 }
 
+// Render the Variables panel list inside the left sidebar.
+function renderVariableList() {
+  const list = $("variablesList");
+  if (!list) return;
+  list.innerHTML = "";
+  for (const v of colorVariables) {
+    const row = document.createElement("div");
+    row.className = "layer-row";
+    row.style.padding = "4px 8px";
+    row.style.gap = "6px";
+    const swatch = document.createElement("div");
+    swatch.style.width = "16px";
+    swatch.style.height = "16px";
+    swatch.style.backgroundColor = v.value;
+    swatch.style.border = "1px solid var(--line)";
+    swatch.style.borderRadius = "3px";
+    const name = document.createElement("span");
+    name.textContent = v.name;
+    name.style.fontSize = "12px";
+    name.style.flex = "1";
+    name.style.overflow = "hidden";
+    name.style.textOverflow = "ellipsis";
+    row.append(swatch, name);
+    list.appendChild(row);
+  }
+}
+
+// Render the Components list inside the Assets panel.
+function renderComponentList() {
+  const list = $("assetsList");
+  if (!list) return;
+  list.innerHTML = "";
+  fetch("/api/components")
+    .then((r) => r.json())
+    .then((components) => {
+      for (const comp of components) {
+        const row = document.createElement("div");
+        row.className = "layer-row";
+        row.style.padding = "4px 8px";
+        row.style.gap = "6px";
+        row.style.cursor = "pointer";
+        row.title = `Insert "${comp.name}"`;
+        const swatch = document.createElement("div");
+        swatch.style.width = "16px";
+        swatch.style.height = "16px";
+        swatch.style.backgroundColor = comp.source.color || "#cccccc";
+        swatch.style.border = "1px solid var(--line)";
+        swatch.style.borderRadius = "3px";
+        const name = document.createElement("span");
+        name.textContent = comp.name;
+        name.style.fontSize = "12px";
+        name.style.flex = "1";
+        name.style.overflow = "hidden";
+        name.style.textOverflow = "ellipsis";
+        row.append(swatch, name);
+        row.addEventListener("click", () => {
+          insertComponent(comp.id);
+        });
+        list.appendChild(row);
+      }
+    })
+    .catch(() => {
+      // Ignore errors - components are optional.
+    });
+}
+
+// Insert a component instance into the selected frame (or first frame).
+function insertComponent(compId) {
+  const frame = targetFrame();
+  if (!frame) {
+    setStatus("Add a frame first, then insert a component.", true);
+    return;
+  }
+  fetch("/api/components/instances", {
+    method: "POST",
+    body: JSON.stringify({
+      component_id: compId,
+      parent: frame.id,
+      x: 50,
+      y: 50,
+      width: 100,
+      height: 50,
+    }),
+  })
+    .then((r) => {
+      if (!r.ok) throw new Error("Failed to create instance.");
+      return r.json();
+    })
+    .then((shape) => {
+      selectIds([shape.id]);
+      return loadFromServer(`Component instance added to ${frame.name}.`);
+    })
+    .catch((error) => {
+      setStatus(error.message, true);
+    });
+}
+
 // Resolve the effective color for a shape, considering color variables.
 function resolveColor(shape) {
   if (!shape) return "#000000";
@@ -1219,6 +1392,26 @@ async function addItem(kind) {
   const x = Math.min(offset, frame.width - width);
   const y = Math.min(offset, frame.height - height);
 
+  try {
+    const created = await api("/api/shapes", {
+      method: "POST",
+      body: JSON.stringify({ type: kind, parent: frame.id, x, y, width, height }),
+    });
+    selectIds([created.id]);
+    await loadFromServer(`${created.name} added to ${frame.name}.`);
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+// Add an item at a specific position inside a specific frame (used when clicking
+// a frame body with a drawing tool active).
+async function addItemAt(parentId, kind, x, y, width, height) {
+  const frame = findShape(parentId);
+  if (!frame || frame.type !== "frame") {
+    setStatus("Add a frame first, then add a shape inside it.", true);
+    return;
+  }
   try {
     const created = await api("/api/shapes", {
       method: "POST",
@@ -1490,7 +1683,16 @@ function syncProperties() {
   $("singleSelect").classList.add("hidden");
 
   if (selectedIds.size === 0) {
-    noSelection.classList.remove("hidden");
+    // Nothing selected: show page background controls instead of the hint.
+    noSelection.classList.add("hidden");
+    noSelectionProps.classList.remove("hidden");
+    propBgColorSwatch.value = pageBgColor;
+    propBgColorHex.value = pageBgColor;
+    propBgOpacity.value = pageBgOpacity;
+    bgOpacityValue.textContent = `${pageBgOpacity}%`;
+    // Apply the page background to the canvas panel.
+    canvasPanel.style.backgroundColor = pageBgColor;
+    canvasScroll.style.backgroundColor = pageBgColor;
     return;
   }
 
@@ -1526,25 +1728,42 @@ function syncProperties() {
   $("propRadius").value = shape.radius;
   $("propRadius").disabled = isCircle; // A circle always keeps radius 50.
   $("radiusValue").textContent = shape.radius;
+  $("propLinkCorners").classList.toggle("active", shape.link_corners === true);
   $("propOpacity").value = shape.opacity;
   $("opacityValue").textContent = `${shape.opacity}%`;
+  $("propBlendMode").value = shape.blend_mode || "normal";
+  $("propVisible").checked = shape.visible !== false;
+  $("visibilityValue").textContent = shape.visible !== false ? "on" : "off";
   // Resolve effective color (variable or direct).
   const effColor = resolveColor(shape);
   $("propColorVar").value = shape.color_var || "";
   $("propColorSwatch").value = effColor.toLowerCase();
   $("propColorWheel").value = effColor.toLowerCase();
   $("propColorHex").value = effColor;
+  $("propFillType").value = shape.fill_type || "solid";
 
   // Stroke.
   $("propStrokeColorWheel").value = shape.stroke_color.toLowerCase();
   $("propStrokeColorHex").value = shape.stroke_color;
   $("propStrokeWidth").value = shape.stroke_width;
+  $("propStrokePosition").value = shape.stroke_position || "inside";
+  $("propStrokeStyle").value = shape.stroke_style || "solid";
+  $("propStrokeTop").checked = shape.stroke_top !== false;
+  $("propStrokeRight").checked = shape.stroke_right !== false;
+  $("propStrokeBottom").checked = shape.stroke_bottom !== false;
+  $("propStrokeLeft").checked = shape.stroke_left !== false;
 
   // Effects / shadow.
   $("propShadow").checked = shape.shadow === true;
   $("shadowValue").textContent = shape.shadow === true ? "on" : "off";
   $("propShadowBlur").value = shape.shadow_blur;
   $("shadowBlurValue").textContent = shape.shadow_blur;
+  $("propInnerShadow").checked = shape.inner_shadow === true;
+  $("innerShadowValue").textContent = shape.inner_shadow === true ? "on" : "off";
+  $("propLayerBlur").value = shape.layer_blur || 0;
+  $("layerBlurValue").textContent = shape.layer_blur || 0;
+  $("propBackgroundBlur").value = shape.background_blur || 0;
+  $("backgroundBlurValue").textContent = shape.background_blur || 0;
 
   $("propClip").checked = shape.clip !== false;
   $("clipValue").textContent = shape.clip === false ? "off" : "on";
@@ -1581,6 +1800,23 @@ function syncProperties() {
     }
   }
 
+  // Auto Layout section (frames only).
+  const isFrameAutoLayout = isFrame;
+  autoLayoutFields.classList.toggle("hidden", !isFrameAutoLayout);
+  if (isFrameAutoLayout) {
+    propAutoLayout.checked = shape.auto_layout_enabled === true;
+    autoLayoutValue.textContent = shape.auto_layout_enabled === true ? "on" : "off";
+    propAutoLayoutDirection.value = shape.auto_layout_direction || "vertical";
+    propAutoLayoutGap.value = shape.auto_layout_gap || 10;
+    propAutoLayoutAlign.value = shape.auto_layout_align || "start";
+    propAutoLayoutPaddingTop.value = shape.auto_layout_padding_top || 0;
+    propAutoLayoutPaddingRight.value = shape.auto_layout_padding_right || 0;
+    propAutoLayoutPaddingBottom.value = shape.auto_layout_padding_bottom || 0;
+    propAutoLayoutPaddingLeft.value = shape.auto_layout_padding_left || 0;
+    propAutoLayoutResizingH.value = shape.auto_layout_resizing_h || "fixed";
+    propAutoLayoutResizingV.value = shape.auto_layout_resizing_v || "fixed";
+  }
+
   // Min/max size limits (all items).
   $("propMinW").value = shape.min_w || MIN_RECT_SIZE;
   $("propMinH").value = shape.min_h || MIN_RECT_SIZE;
@@ -1591,9 +1827,16 @@ function syncProperties() {
   $("textFields").classList.toggle("hidden", !isText);
   if (isText) {
     $("propText").value = shape.text;
+    $("propFontFamily").value = shape.font_family || "Segoe UI";
     $("propFontSize").value = shape.font_size;
     $("propFontWeight").value = shape.font_weight || "normal";
+    $("propLineHeight").value = shape.line_height || "";
+    $("propLetterSpacing").value = shape.letter_spacing || "";
     $("propTextAlign").value = shape.text_align || "left";
+    $("propTextCase").value = shape.text_case || "none";
+    $("propTextDecoration").value = shape.text_decoration || "none";
+    $("propTextResizing").value = shape.text_resizing || "auto";
+    $("propMaxLines").value = shape.max_lines || "";
     $("propTextColorWheel").value = shape.text_color.toLowerCase();
     $("propTextColorHex").value = shape.text_color;
   }
@@ -2007,6 +2250,9 @@ function onPointerDown(event) {
   }
   if (event.button !== 0) return; // Left mouse button only.
 
+  // Comment tool is a placeholder: it does nothing when clicking or dragging.
+  if (currentTool === "comment") return;
+
   // A property input may still have focus. Leave it first, so its "change"
   // event saves the typed value before the selection moves to another shape.
   const active = document.activeElement;
@@ -2049,6 +2295,7 @@ function onPointerDown(event) {
 
   const shapeEl = event.target.closest(".shape");
   const frameEl = event.target.closest(".frame");
+  const labelEl = event.target.closest(".frame-label");
 
   // Clicked empty canvas.
   if (!shapeEl && !frameEl) {
@@ -2068,11 +2315,58 @@ function onPointerDown(event) {
   if (!shape) return;
 
   event.preventDefault();
-  // Clicking an item always selects it and starts dragging, regardless of tool.
+  // Clicking an item always selects it.
   if (event.shiftKey) toggleSelect(id);
   else selectShape(id);
   if (shape.locked) return; // Selected, but it can not move.
 
+  // Only clicking the frame label (its name) starts dragging.
+  if (labelEl) {
+    drag = {
+      mode: "move",
+      ids: [...selectedIds],
+      startX: event.clientX,
+      startY: event.clientY,
+      origins: {},
+      x: {}, y: {},
+      moved: false,
+    };
+    for (const id of drag.ids) {
+      const s = findShape(id);
+      if (s) { drag.origins[id] = { x: s.x, y: s.y }; drag.x[id] = s.x; drag.y[id] = s.y; }
+    }
+    document.body.classList.add("dragging");
+    return;
+  }
+
+  // Clicked a frame or shape body with a drawing tool: draw inside the parent frame.
+  if (currentTool !== "select") {
+    const parentFrame = shape.type === "frame" ? shape : findShape(shape.parent);
+    if (!parentFrame) {
+      setStatus("Add a frame first, then add a shape inside it.", true);
+      return;
+    }
+    // Draw a default-size item inside the target frame at the clicked spot.
+    const point = toLogical(event.clientX, event.clientY);
+    const px = Math.round(Math.max(0, Math.min(point.x, parentFrame.width - MIN_SHAPE)));
+    const py = Math.round(Math.max(0, Math.min(point.y, parentFrame.height - MIN_SHAPE)));
+    // Clamp so the default-size item fits.
+    let w, h;
+    if (currentTool === "rect") {
+      w = Math.min(160, parentFrame.width); h = Math.min(100, parentFrame.height);
+    } else if (currentTool === "circle") {
+      w = h = Math.min(120, parentFrame.width, parentFrame.height);
+    } else {
+      w = Math.min(160, parentFrame.width); h = Math.min(40, parentFrame.height);
+    }
+    const x = Math.min(px, parentFrame.width - w);
+    const y = Math.min(py, parentFrame.height - h);
+    addItemAt(parentFrame.id, currentTool, x, y, w, h);
+    return;
+  }
+
+  // Select tool on a body: select only. Dragging requires clicking the frame label.
+  // Keep a drag object with a deadzone so accidental small moves don't drag.
   drag = {
     mode: "move",
     ids: [...selectedIds],
@@ -2615,6 +2909,15 @@ function bindEvents() {
   // "+ Page" button: add a new frame (page).
   $("pageAddBtn").addEventListener("click", addFrame);
 
+  // Page rows: click to switch the active page (canvas context).
+  document.querySelectorAll(".page-row").forEach((row) => {
+    row.addEventListener("click", () => {
+      document.querySelectorAll(".page-row").forEach((r) => r.classList.remove("active"));
+      row.classList.add("active");
+      setStatus(`Switched to ${row.textContent.trim()}.`);
+    });
+  });
+
   // + Fill button: toggle a fill color on the selected shape.
   $("addFillBtn").addEventListener("click", () => {
     const shape = currentShape();
@@ -2924,6 +3227,73 @@ function bindEvents() {
     savePatch({ constraint_v: event.target.value });
   });
 
+  // Auto Layout controls.
+  propAutoLayout.addEventListener("change", (event) => {
+    const shape = currentShape();
+    if (!shape || shape.type !== "frame") return;
+    savePatch({ auto_layout_enabled: event.target.checked });
+  });
+  propAutoLayoutDirection.addEventListener("change", (event) => {
+    const shape = currentShape();
+    if (!shape || shape.type !== "frame") return;
+    savePatch({ auto_layout_direction: event.target.value });
+  });
+  propAutoLayoutGap.addEventListener("change", (event) => {
+    const shape = currentShape();
+    if (!shape || shape.type !== "frame") return;
+    savePatch({ auto_layout_gap: Number(event.target.value) });
+  });
+  propAutoLayoutAlign.addEventListener("change", (event) => {
+    const shape = currentShape();
+    if (!shape || shape.type !== "frame") return;
+    savePatch({ auto_layout_align: event.target.value });
+  });
+  ["propAutoLayoutPaddingTop", "propAutoLayoutPaddingRight",
+   "propAutoLayoutPaddingBottom", "propAutoLayoutPaddingLeft"].forEach((id) => {
+    $(id).addEventListener("change", (event) => {
+      const shape = currentShape();
+      if (!shape || shape.type !== "frame") return;
+      const field = id.replace("propAutoLayoutPadding", "auto_layout_padding_").toLowerCase();
+      savePatch({ [field]: Number(event.target.value) });
+    });
+  });
+  propAutoLayoutResizingH.addEventListener("change", (event) => {
+    const shape = currentShape();
+    if (!shape) return;
+    savePatch({ auto_layout_resizing_h: event.target.value });
+  });
+  propAutoLayoutResizingV.addEventListener("change", (event) => {
+    const shape = currentShape();
+    if (!shape) return;
+    savePatch({ auto_layout_resizing_v: event.target.value });
+  });
+
+  // Create component button.
+  createComponentBtn.addEventListener("click", async () => {
+    const shape = currentShape();
+    if (!shape) {
+      setStatus("Select an item to create a component.", true);
+      return;
+    }
+    const name = prompt("Component name:", `Component ${shape.type}`);
+    if (!name) return;
+    try {
+      const response = await fetch("/api/components", {
+        method: "POST",
+        body: JSON.stringify({ name, shape_id: shape.id }),
+      });
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.error || "Failed to create component.");
+      }
+      const comp = await response.json();
+      setStatus(`Component "${comp.name}" created.`);
+      renderComponentList();
+    } catch (error) {
+      setStatus(error.message, true);
+    }
+  });
+
   // Min/max size limits.
   const limitFields = [
     ["propMinW", "min_w"], ["propMinH", "min_h"],
@@ -3006,6 +3376,102 @@ function bindEvents() {
   savePatch({ text_color: hex });
 }
 
+  // Appearance controls.
+  propBlendMode.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ blend_mode: event.target.value });
+  });
+  propVisible.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ visible: event.target.checked });
+  });
+  let cornersLinked = false;
+  propLinkCorners.addEventListener("click", () => {
+    cornersLinked = !cornersLinked;
+    propLinkCorners.classList.toggle("active", cornersLinked);
+  });
+
+  // Fill type.
+  propFillType.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ fill_type: event.target.value });
+  });
+
+  // Stroke controls.
+  propStrokePosition.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ stroke_position: event.target.value });
+  });
+  propStrokeStyle.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ stroke_style: event.target.value });
+  });
+  ["propStrokeTop", "propStrokeRight", "propStrokeBottom", "propStrokeLeft"].forEach((id) => {
+    $(id).addEventListener("change", (event) => {
+      if (!currentShape()) return;
+      const field = id.replace("propStroke", "stroke_").toLowerCase();
+      savePatch({ [field]: event.target.checked });
+    });
+  });
+
+  // Effects controls.
+  propInnerShadow.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ inner_shadow: event.target.checked });
+  });
+  propLayerBlur.addEventListener("input", (event) => {
+    const shape = currentShape();
+    if (!shape) return;
+    shape.layer_blur = Number(event.target.value);
+    $("layerBlurValue").textContent = shape.layer_blur;
+    previewSelected();
+  });
+  propLayerBlur.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ layer_blur: Number(event.target.value) });
+  });
+  propBackgroundBlur.addEventListener("input", (event) => {
+    const shape = currentShape();
+    if (!shape) return;
+    shape.background_blur = Number(event.target.value);
+    $("backgroundBlurValue").textContent = shape.background_blur;
+    previewSelected();
+  });
+  propBackgroundBlur.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ background_blur: Number(event.target.value) });
+  });
+
+  // Text controls.
+  propFontFamily.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ font_family: event.target.value });
+  });
+  propLineHeight.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ line_height: event.target.value === "" ? null : Number(event.target.value) });
+  });
+  propLetterSpacing.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ letter_spacing: event.target.value === "" ? null : Number(event.target.value) });
+  });
+  propTextCase.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ text_case: event.target.value });
+  });
+  propTextDecoration.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ text_decoration: event.target.value });
+  });
+  propTextResizing.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ text_resizing: event.target.value });
+  });
+  propMaxLines.addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ max_lines: event.target.value === "" ? null : Number(event.target.value) });
+  });
+
   // Bottom toolbar tools.
   document.querySelectorAll(".tool-btn").forEach((btn) => {
     btn.addEventListener("click", () => setTool(btn.dataset.tool));
@@ -3040,6 +3506,75 @@ function bindEvents() {
       hideLayerContextMenu();
     }
   });
+
+  // Icon rail: switch between Layers, Assets, Variables, Tools panels.
+  iconRail.querySelectorAll(".icon-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const panel = btn.dataset.panel;
+      // Update active state.
+      iconRail.querySelectorAll(".icon-btn").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+      // Show/hide panels.
+      layersSection.classList.toggle("hidden", panel !== "layers");
+      assetsPanel.classList.toggle("hidden", panel !== "assets");
+      variablesPanel.classList.toggle("hidden", panel !== "variables");
+      activePanel = panel;
+      if (panel === "variables") {
+        renderVariableList();
+      }
+      if (panel === "assets") {
+        renderComponentList();
+      }
+    });
+  });
+
+  // Page background color swatch.
+  propBgColorSwatch.addEventListener("input", (event) => {
+    pageBgColor = event.target.value.toUpperCase();
+    propBgColorHex.value = pageBgColor;
+    canvasPanel.style.backgroundColor = pageBgColor;
+    canvasScroll.style.backgroundColor = pageBgColor;
+  });
+  propBgColorSwatch.addEventListener("change", () => {
+    savePatch({ color: pageBgColor }); // Store on a pseudo-shape if needed later
+  });
+
+  // Page background hex text.
+  propBgColorHex.addEventListener("change", (event) => {
+    const hex = normalizeHex(event.target.value);
+    if (!hex) return;
+    pageBgColor = hex;
+    propBgColorSwatch.value = pageBgColor.toLowerCase();
+    canvasPanel.style.backgroundColor = pageBgColor;
+    canvasScroll.style.backgroundColor = pageBgColor;
+  });
+
+  // Page background opacity slider.
+  propBgOpacity.addEventListener("input", (event) => {
+    pageBgOpacity = Number(event.target.value);
+    bgOpacityValue.textContent = `${pageBgOpacity}%`;
+  });
+  propBgOpacity.addEventListener("change", () => {
+    bgOpacityValue.textContent = `${pageBgOpacity}%`;
+  });
+
+  // Export selected item.
+  exportSelectedBtn.addEventListener("click", () => {
+    const shape = currentShape();
+    if (!shape) {
+      setStatus("Select an item to export.", true);
+      return;
+    }
+    const scale = Number(propExportScale.value);
+    const fmt = propExportFormat.value;
+    const suffix = propExportSuffix.value.trim();
+    const suffixParam = suffix ? `&suffix=${encodeURIComponent(suffix)}` : "";
+    window.location.href = `/api/export-item/${shape.id}?scale=${scale}&format=${fmt}${suffixParam}`;
+  });
+
+  // Comment tool keyboard shortcut (C).
+  // Handled in the keyboard listener below.
 
   // Code panel buttons.
   $("copyHtmlBtn").addEventListener("click", () => copyCode("html"));
@@ -3103,6 +3638,7 @@ function bindEvents() {
       else if (event.key === "r" || event.key === "R") setTool("rect");
       else if (event.key === "o" || event.key === "O") setTool("circle");
       else if (event.key === "t" || event.key === "T") setTool("text");
+      else if (event.key === "c" || event.key === "C") setTool("comment");
       if (event.shiftKey && event.key === "1") {
         event.preventDefault();
         zoomFit();

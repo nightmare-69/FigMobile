@@ -665,6 +665,243 @@ def test_align():
         raise AssertionError("Expected ValueError for a bad alignment.")
 
 
+def test_auto_layout_vertical():
+    """Auto-layout vertical direction stacks children top-to-bottom with gap and padding."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 400, "height": 800,
+                             "auto_layout_enabled": True,
+                             "auto_layout_direction": "vertical",
+                             "auto_layout_gap": 20,
+                             "auto_layout_padding_top": 30,
+                             "auto_layout_padding_left": 40,
+                             "auto_layout_padding_right": 40,
+                             "auto_layout_padding_bottom": 30,
+                             "auto_layout_align": "start"})
+
+    r1 = brain.add_shape({"type": "rect", "parent": frame["id"],
+                          "x": 0, "y": 0, "width": 100, "height": 50})
+    r2 = brain.add_shape({"type": "rect", "parent": frame["id"],
+                          "x": 0, "y": 0, "width": 150, "height": 60})
+    r3 = brain.add_shape({"type": "rect", "parent": frame["id"],
+                          "x": 0, "y": 0, "width": 120, "height": 40})
+
+    c1 = brain.get_shape(r1["id"])
+    assert c1["x"] == 40
+    assert c1["y"] == 30
+
+    c2 = brain.get_shape(r2["id"])
+    assert c2["x"] == 40
+    assert c2["y"] == 30 + 50 + 20
+
+    c3 = brain.get_shape(r3["id"])
+    assert c3["x"] == 40
+    assert c3["y"] == 100 + 60 + 20
+
+
+def test_auto_layout_horizontal():
+    """Auto-layout horizontal direction stacks children left-to-right with gap and padding."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 800, "height": 400,
+                             "auto_layout_enabled": True,
+                             "auto_layout_direction": "horizontal",
+                             "auto_layout_gap": 15,
+                             "auto_layout_padding_top": 20,
+                             "auto_layout_padding_left": 50,
+                             "auto_layout_align": "start"})
+
+    r1 = brain.add_shape({"type": "rect", "parent": frame["id"],
+                          "x": 0, "y": 0, "width": 100, "height": 50})
+    r2 = brain.add_shape({"type": "rect", "parent": frame["id"],
+                          "x": 0, "y": 0, "width": 200, "height": 80})
+
+    c1 = brain.get_shape(r1["id"])
+    assert c1["x"] == 50
+    assert c1["y"] == 20
+
+    c2 = brain.get_shape(r2["id"])
+    assert c2["x"] == 50 + 100 + 15
+    assert c2["y"] == 20
+
+
+def test_auto_layout_align_center():
+    """Auto-layout align center centers children horizontally (vertical direction)."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 400, "height": 800,
+                             "auto_layout_enabled": True,
+                             "auto_layout_direction": "vertical",
+                             "auto_layout_gap": 10,
+                             "auto_layout_padding_top": 0,
+                             "auto_layout_padding_left": 0,
+                             "auto_layout_align": "center"})
+
+    r1 = brain.add_shape({"type": "rect", "parent": frame["id"],
+                          "x": 0, "y": 0, "width": 100, "height": 50})
+
+    c1 = brain.get_shape(r1["id"])
+    assert c1["x"] == 150
+    assert c1["y"] == 0
+
+
+def test_auto_layout_align_end():
+    """Auto-layout align end pins children to the right (vertical direction)."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 400, "height": 800,
+                             "auto_layout_enabled": True,
+                             "auto_layout_direction": "vertical",
+                             "auto_layout_gap": 10,
+                             "auto_layout_padding_top": 0,
+                             "auto_layout_padding_left": 0,
+                             "auto_layout_align": "end"})
+
+    r1 = brain.add_shape({"type": "rect", "parent": frame["id"],
+                          "x": 0, "y": 0, "width": 100, "height": 50})
+
+    c1 = brain.get_shape(r1["id"])
+    assert c1["x"] == 300
+    assert c1["y"] == 0
+
+
+def test_auto_layout_resizing_fill():
+    """Auto-layout fill resizing expands child to fill available width."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 400, "height": 800,
+                             "auto_layout_enabled": True,
+                             "auto_layout_direction": "vertical",
+                             "auto_layout_gap": 0,
+                             "auto_layout_padding_top": 0,
+                             "auto_layout_padding_left": 0,
+                             "auto_layout_padding_right": 0,
+                             "auto_layout_align": "start"})
+
+    r1 = brain.add_shape({"type": "rect", "parent": frame["id"],
+                          "x": 0, "y": 0, "width": 100, "height": 50,
+                          "auto_layout_resizing_h": "fill"})
+
+    c1 = brain.get_shape(r1["id"])
+    assert c1["width"] == 400
+    assert c1["x"] == 0
+
+
+def test_auto_layout_save_load():
+    """Auto-layout settings survive save/load."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 400, "height": 800,
+                             "auto_layout_enabled": True,
+                             "auto_layout_direction": "horizontal",
+                             "auto_layout_gap": 15,
+                             "auto_layout_padding_top": 10,
+                             "auto_layout_padding_right": 10,
+                             "auto_layout_padding_bottom": 10,
+                             "auto_layout_padding_left": 10,
+                             "auto_layout_align": "center"})
+
+    saved = {"version": 1, "shapes": brain.list_shapes()}
+    restored = Brain()
+    restored.load_shapes(saved)
+
+    restored_frame = restored.get_shape(frame["id"])
+    assert restored_frame["auto_layout_enabled"] is True
+    assert restored_frame["auto_layout_direction"] == "horizontal"
+    assert restored_frame["auto_layout_gap"] == 15
+    assert restored_frame["auto_layout_padding_top"] == 10
+    assert restored_frame["auto_layout_align"] == "center"
+
+
+def test_component_create_and_list():
+    """Components can be created from shapes and listed."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 390, "height": 844})
+    rect = brain.add_shape({"type": "rect", "parent": frame["id"],
+                            "x": 10, "y": 10, "width": 100, "height": 50,
+                            "color": "#ff0000"})
+
+    comp = brain.create_component("Button", rect["id"])
+    assert comp["id"] == 1
+    assert comp["name"] == "Button"
+    assert comp["source"]["type"] == "rect"
+    assert comp["source"]["color"] == "#FF0000"
+
+    comps = brain.list_components()
+    assert len(comps) == 1
+    assert comps[0]["name"] == "Button"
+
+
+def test_component_instance():
+    """Component instances can be created inside a frame."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 390, "height": 844})
+    rect = brain.add_shape({"type": "rect", "parent": frame["id"],
+                            "x": 10, "y": 10, "width": 100, "height": 50})
+    comp = brain.create_component("Button", rect["id"])
+
+    inst = brain.create_instance(comp["id"], frame["id"], 50, 50, 100, 50)
+    assert inst["component_id"] == comp["id"]
+    assert inst["parent"] == frame["id"]
+    assert inst["x"] == 50
+    assert inst["y"] == 50
+
+    # The source shape also becomes an instance (re-fetch to get updated data).
+    rect_after = brain.get_shape(rect["id"])
+    assert rect_after["component_id"] == comp["id"]
+
+
+def test_component_override():
+    """Component instances can have overrides applied."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 390, "height": 844})
+    rect = brain.add_shape({"type": "rect", "parent": frame["id"],
+                            "x": 10, "y": 10, "width": 100, "height": 50,
+                            "color": "#ff0000"})
+    comp = brain.create_component("Button", rect["id"])
+    inst = brain.create_instance(comp["id"], frame["id"], 50, 50, 100, 50)
+
+    # Override the fill color.
+    updated = brain.apply_override(inst["id"], "color", "#00ff00")
+    assert updated["overrides"] == {"color": "#00ff00"}
+
+    # Get the instance with override.
+    inst_shape = brain.get_shape(inst["id"])
+    assert inst_shape["overrides"]["color"] == "#00ff00"
+
+
+def test_component_delete():
+    """Deleting a component unlinks all its instances."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 390, "height": 844})
+    rect = brain.add_shape({"type": "rect", "parent": frame["id"],
+                            "x": 10, "y": 10, "width": 100, "height": 50})
+    comp = brain.create_component("Button", rect["id"])
+    inst = brain.create_instance(comp["id"], frame["id"], 50, 50, 100, 50)
+
+    assert len(brain.list_components()) == 1
+    assert inst["component_id"] == comp["id"]
+
+    brain.delete_component(comp["id"])
+    assert len(brain.list_components()) == 0
+    # Instance should be unlinked.
+    inst_after = brain.get_shape(inst["id"])
+    assert inst_after["component_id"] is None
+
+
+def test_component_save_load():
+    """Components survive save/load."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 390, "height": 844})
+    rect = brain.add_shape({"type": "rect", "parent": frame["id"],
+                            "x": 10, "y": 10, "width": 100, "height": 50})
+    brain.create_component("Button", rect["id"])
+
+    saved = {"version": 1, "shapes": brain.list_shapes(),
+             "components": brain.list_components()}
+    restored = Brain()
+    restored.load_shapes(saved["shapes"])
+    restored.components = saved["components"]
+
+    comps = restored.list_components()
+    assert len(comps) == 1
+    assert comps[0]["name"] == "Button"
+
+
 if __name__ == "__main__":
     tests = [
         test_add_shapes,
@@ -690,6 +927,17 @@ if __name__ == "__main__":
         test_color_variables,
         test_dark_mode_surface_variable,
         test_min_max_limits,
+        test_auto_layout_vertical,
+        test_auto_layout_horizontal,
+        test_auto_layout_align_center,
+        test_auto_layout_align_end,
+        test_auto_layout_resizing_fill,
+        test_auto_layout_save_load,
+        test_component_create_and_list,
+        test_component_instance,
+        test_component_override,
+        test_component_delete,
+        test_component_save_load,
     ]
     for test in tests:
         test()

@@ -437,6 +437,45 @@ def delete_color_variable(var_id):
 
 
 # ---------------------------------------------------------------------------
+# Components
+# ---------------------------------------------------------------------------
+
+@app.get("/api/components")
+def get_components():
+    """Return all component definitions."""
+    return jsonify(brain.list_components())
+
+
+@app.post("/api/components")
+def create_component():
+    """Create a component from a shape (body: {"name": "...", "shape_id": ...})."""
+    data = _json_object()
+    name = data.get("name")
+    shape_id = data.get("shape_id")
+    if shape_id is None:
+        raise ValueError("Send 'shape_id'.")
+    comp = brain.create_component(name, shape_id)
+    return jsonify(comp), 201
+
+
+@app.post("/api/components/instances")
+def create_component_instance():
+    """Create a component instance inside a frame.
+    Body: {"component_id": ..., "parent": ..., "x": ..., "y": ..., "width": ..., "height": ...}."""
+    data = _json_object()
+    comp_id = data.get("component_id")
+    parent_id = data.get("parent")
+    x = data.get("x", 0)
+    y = data.get("y", 0)
+    width = data.get("width", 100)
+    height = data.get("height", 100)
+    if comp_id is None or parent_id is None:
+        raise ValueError("Send 'component_id' and 'parent'.")
+    shape = brain.create_instance(comp_id, parent_id, x, y, width, height)
+    return jsonify(shape), 201
+
+
+# ---------------------------------------------------------------------------
 # Export a single item at 1x, 2x or 3x scale
 # ---------------------------------------------------------------------------
 
