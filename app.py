@@ -125,6 +125,10 @@ def render_frame(frame, shapes, fmt):
                 child["radius"], child["color"], child["opacity"]
             )
 
+    # Draw the layout grid over the frame if enabled and export includes it.
+    if frame.get("grid_enabled") and frame.get("include_grid_export"):
+        canvas = _draw_grid(canvas, frame)
+
     output = BytesIO()
     if fmt == "png":
         # PNG keeps transparency outside rounded corners.
@@ -137,6 +141,45 @@ def render_frame(frame, shapes, fmt):
 
     output.seek(0)
     return output
+
+
+def _draw_grid(canvas, frame):
+    """Draw layout grid lines over the frame canvas."""
+    from PIL import ImageDraw
+    width, height = frame["width"], frame["height"]
+    overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    g = frame
+    color = (10, 132, 255, 90)  # Light blue with transparency
+
+    if g.get("grid_type") == "columns":
+        cols = max(1, int(g.get("grid_columns", 4)))
+        gutter = int(g.get("grid_gutter", 20))
+        margin = int(g.get("grid_margin", 20))
+        available = width - 2 * margin
+        if available > 0 and cols > 1:
+            col_w = available / cols
+            for i in range(1, cols):
+                x = int(margin + i * col_w)
+                draw.line([(x, 0), (x, height)], fill=color, width=1)
+    elif g.get("grid_type") == "rows":
+        rows = max(1, int(g.get("grid_rows", 4)))
+        gutter = int(g.get("grid_gutter", 20))
+        margin = int(g.get("grid_margin", 20))
+        available = height - 2 * margin
+        if available > 0 and rows > 1:
+            row_h = available / rows
+            for i in range(1, rows):
+                y = int(margin + i * row_h)
+                draw.line([(0, y), (width, y)], fill=color, width=1)
+    elif g.get("grid_type") == "pixel":
+        size = max(1, int(g.get("grid_pixel_size", 4)))
+        for x in range(size, width, size):
+            draw.line([(x, 0), (x, height)], fill=color, width=1)
+        for y in range(size, height, size):
+            draw.line([(0, y), (width, y)], fill=color, width=1)
+
+    return Image.alpha_composite(canvas, overlay)
 
 
 def _file_stem(name):
@@ -246,7 +289,11 @@ def export_frame(frame_id):
 @app.get("/api/save")
 def save_design():
     """Download the whole design as a JSON file."""
-    payload = json.dumps({"version": 1, "shapes": brain.list_shapes()}, indent=2)
+    payload = json.dumps({
+        "version": 1,
+        "color_variables": brain.list_color_variables(),
+        "shapes": brain.list_shapes(),
+    }, indent=2)
     return Response(
         payload,
         mimetype="application/json",
@@ -261,7 +308,10 @@ def load_design():
     if raw is None:
         raise ValueError("Send a JSON design file.")
     saved = brain.load_shapes(raw)
-    return jsonify({"shapes": saved})
+    return jsonify({
+        "shapes": saved,
+        "color_variables": brain.list_color_variables(),
+    })
 
 
 # ---------------------------------------------------------------------------
@@ -327,6 +377,63 @@ def align_shapes():
         raise ValueError("Send 'ids' (a list) and 'alignment'.")
     shapes = brain.align_shapes(ids, alignment)
     return jsonify({"shapes": shapes})
+
+
+# ---------------------------------------------------------------------------
+# Group / ungroup
+# ---------------------------------------------------------------------------
+
+@app.post("/api/group")
+def group_shapes():
+    """Group selected shapes (body: {"ids": [...]}) so they move as one."""
+    data = _json_object()
+    ids = data.get("ids")
+    if not isinstance(ids, list) or len(ids) < 2:
+        raise ValueError("Send 'ids' with at least two shape ids.")
+    shapes = brain.group_shapes(ids)
+    return jsonify({"shapes": shapes})
+
+
+@app.post("/api/shapes/<int:shape_id>/ungroup")
+def ungroup_shape(shape_id):
+    """Ungroup a shape (removes the group from every shape in it)."""
+    shapes = brain.ungroup_shape(shape_id)
+    return jsonify({"shapes": shapes})
+
+
+# ---------------------------------------------------------------------------
+# Color variables
+# ---------------------------------------------------------------------------
+
+@app.get("/api/color-variables")
+def get_color_variables():
+    """Return all color variables."""
+    return jsonify({"color_variables": brain.list_color_variables()})
+
+
+@app.post("/api/color-variables")
+def add_color_variable():
+    """Add a new color variable (body: {"name": "...", "value": "#...."})."""
+    data = _json_object()
+    name = data.get("name", "Variable")
+    value = data.get("value", "#000000")
+    var = brain.add_color_variable(name, value)
+    return jsonify(var), 201
+
+
+@app.put("/api/color-variables/<int:var_id>")
+def update_color_variable(var_id):
+    """Update a color variable (body: {"name": "...", "value": "#...."})."""
+    data = _json_object()
+    var = brain.update_color_variable(var_id, data)
+    return jsonify(var)
+
+
+@app.delete("/api/color-variables/<int:var_id>")
+def delete_color_variable(var_id):
+    """Delete a color variable."""
+    var = brain.delete_color_variable(var_id)
+    return jsonify(var)
 
 
 # ---------------------------------------------------------------------------

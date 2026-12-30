@@ -3,104 +3,173 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Mobile UI Editor</title>
+  <title>Untitled - Mobile UI Editor</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
 
-  <!-- Top toolbar -->
+  <!-- Thin top bar: file name, Share button, Dev mode -->
   <header class="toolbar" id="topToolbar">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"></span>
       Mobile UI Editor
     </div>
 
-    <div class="toolbar-group">
-      <label for="preset">Frame size</label>
+    <div class="toolbar-group file-name-group">
+      <label for="fileName" style="margin:0">File</label>
+      <input id="fileName" type="text" value="Untitled" spellcheck="false"
+             aria-label="Design file name">
+    </div>
+
+    <div class="toolbar-group" id="presetGroup">
+      <label for="preset" style="margin:0">Preset</label>
       <select id="preset">
-        <option value="iphone14">iPhone 14 (390 × 844)</option>
-        <option value="android">Android (412 × 915)</option>
+        <optgroup label="iPhone">
+          <option value="iphone14">iPhone 14 / 15 (390 × 844)</option>
+          <option value="iphone14p">iPhone 14 Pro Max (430 × 932)</option>
+          <option value="iphonese">iPhone SE (375 × 667)</option>
+        </optgroup>
+        <optgroup label="Android">
+          <option value="pixel7">Pixel 7 (412 × 915)</option>
+          <option value="galaxys23">Samsung Galaxy S23 (360 × 780)</option>
+        </optgroup>
+        <optgroup label="Tablet">
+          <option value="ipad">Tablet (iPad) (768 × 1024)</option>
+        </optgroup>
         <option value="custom">Custom</option>
       </select>
     </div>
 
     <!-- Only shown when "Custom" is selected -->
     <div class="toolbar-group hidden" id="customSize">
-      <label for="customWidth">W</label>
+      <label for="customWidth" style="margin:0">W</label>
       <input id="customWidth" type="number" min="100" max="2000" step="1" value="360">
-      <label for="customHeight">H</label>
+      <label for="customHeight" style="margin:0">H</label>
       <input id="customHeight" type="number" min="100" max="2000" step="1" value="780">
     </div>
 
-    <button type="button" id="addFrameBtn" class="btn">+ Frame</button>
-    <button type="button" id="addRectBtn" class="btn">+ Rectangle</button>
-    <button type="button" id="addCircleBtn" class="btn">+ Circle</button>
-    <button type="button" id="addTextBtn" class="btn">+ Text</button>
-
     <span class="toolbar-spacer"></span>
+
+    <button type="button" id="shareBtn" class="btn">Share</button>
 
     <label class="toolbar-switch">
       Dev mode
       <input type="checkbox" id="devModeToggle">
     </label>
 
-    <button type="button" id="importBtn" class="btn">Import image</button>
-    <input type="file" id="importFile" accept="image/png,image/jpeg,image/webp" hidden>
+    <label class="toolbar-switch">
+      Grid
+      <input type="checkbox" id="gridToggle">
+    </label>
 
-    <button type="button" id="saveBtn" class="btn">Save design</button>
-    <button type="button" id="loadBtn" class="btn">Load design</button>
+    <label class="toolbar-switch">
+      Dark mode
+      <input type="checkbox" id="darkModeToggle">
+    </label>
+
+    <div class="toolbar-group" id="variableGroup">
+      <label for="variableSelect" style="margin:0">Variable</label>
+      <select id="variableSelect"></select>
+      <button type="button" id="manageVarsBtn" class="btn small" title="Manage variables">Manage</button>
+    </div>
+
+    <button type="button" id="viewToggle" class="btn" title="Toggle rulers (View)">View</button>
+
+    <button type="button" id="saveBtn" class="btn">Save</button>
+    <button type="button" id="loadBtn" class="btn">Load</button>
     <input type="file" id="loadFile" accept=".json,application/json" hidden>
 
     <div class="toolbar-group">
-      <label for="exportFormat">Format</label>
+      <label for="exportFormat" style="margin:0">Format</label>
       <select id="exportFormat">
         <option value="png">PNG</option>
         <option value="jpg">JPEG</option>
       </select>
       <button type="button" id="exportBtn" class="btn">Export frame</button>
-      <button type="button" id="exportAllBtn" class="btn">Export all frames</button>
+      <button type="button" id="exportAllBtn" class="btn">Export all</button>
     </div>
+
+    <button type="button" id="importBtn" class="btn">Import</button>
+    <input type="file" id="importFile" accept="image/png,image/jpeg,image/webp" hidden>
   </header>
 
-  <!-- Layers on the left, canvas in the middle, properties on the right -->
+  <!-- Main three-column layout: left sidebar | center canvas | right Design panel -->
   <main class="layout" id="mainLayout">
-    <aside class="layers" aria-label="Layers">
-      <h2>Layers</h2>
-      <p class="muted layers-hint">Click to select. Shift+click to multi-select.
-         Drag rows to change order. ▸ collapse, ▾ expand a frame.</p>
-      <div id="layersList" class="layers-list"></div>
+
+    <!-- Left sidebar: Pages and Layers -->
+    <aside class="left-sidebar" id="leftSidebar">
+      <!-- Pages section -->
+      <div class="sidebar-section" id="pagesSection">
+        <h3>Pages</h3>
+        <div class="pages-list">
+          <div class="page-row active" id="pageRow1">
+            <span class="page-dot"></span>
+            <span>Page 1</span>
+          </div>
+        </div>
+        <div class="page-add" id="pageAddBtn">
+          <span>+</span> Page
+        </div>
+      </div>
+
+      <!-- Layers section -->
+      <div class="sidebar-section" id="layersSection">
+        <h3>Layers</h3>
+        <p class="muted layers-hint">Click to select. Shift+click to multi-select.
+           Drag rows to reorder. ▸ collapse, ▾ expand a frame.</p>
+        <div class="layers-search">
+          <input id="layerSearch" type="text" spellcheck="false"
+                 placeholder="Search layers..." aria-label="Search layers">
+        </div>
+        <div id="layersList" class="layers-list"></div>
+      </div>
     </aside>
 
+    <!-- Layers context menu (right-click). -->
+    <div id="layerContextMenu" class="context-menu hidden">
+      <button type="button" class="ctx-item" data-action="duplicate">Duplicate</button>
+      <button type="button" class="ctx-item" data-action="bringFront">Bring to front</button>
+      <button type="button" class="ctx-item" data-action="sendBack">Send to back</button>
+      <button type="button" class="ctx-item" data-action="group">Group</button>
+      <button type="button" class="ctx-item ctx-divider" data-action="delete">Delete</button>
+      <button type="button" class="ctx-item" data-action="lock">Lock / Unlock</button>
+    </div>
+
+    <!-- Center canvas -->
     <section class="canvas-panel" aria-label="Design canvas">
       <div id="emptyHint" class="empty-hint">
         <div class="empty-phone" aria-hidden="true"></div>
         <h2>Start with a frame</h2>
-        <p>Pick a size above, then click <strong>+ Frame</strong>.<br>
-           Add rectangles inside it and build your mobile screen.</p>
+        <p>Click <strong>Frame</strong> in the bottom toolbar, then click on the canvas.<br>
+           Add rectangles, circles and text inside it to build your mobile screen.</p>
       </div>
       <div class="canvas-viewport" id="canvasViewport">
-        <div id="rulerCorner" class="ruler ruler-corner"></div>
-        <div id="rulerTop" class="ruler ruler-top"></div>
-        <div id="rulerLeft" class="ruler ruler-left"></div>
-        <div id="sizeTooltip" class="size-tooltip hidden">390 × 844</div>
+        <div id="rulerCorner" class="ruler ruler-corner hidden"></div>
+        <div id="rulerTop" class="ruler ruler-top hidden"></div>
+        <div id="rulerLeft" class="ruler ruler-left hidden"></div>
+        <div id="sizeTooltip" class="size-tooltip hidden">117 × 218</div>
+        <div id="marquee" class="marquee"></div>
         <div class="canvas-scroll" id="canvasScroll">
           <div id="workspace" class="workspace"></div>
         </div>
       </div>
     </section>
 
-    <aside class="properties" aria-label="Properties" id="propertiesPanel">
-      <h2>Properties</h2>
+    <!-- Right Design panel -->
+    <aside class="properties" aria-label="Design panel" id="propertiesPanel">
+      <div class="panel-header">
+        <span class="panel-item-icon" id="selectedIcon">▭</span>
+        <span class="panel-item-name" id="selectedName">Rectangle 1</span>
+        <span class="panel-item-type" id="selectedType"></span>
+      </div>
+
       <p id="noSelection" class="muted">
-        Select a frame or rectangle on the canvas to change its style.
+        Select a layer on the canvas or in Layers to edit its properties.
       </p>
 
       <form id="propsForm" class="hidden" autocomplete="off">
-        <div class="selection-head">
-          <span id="selectedType" class="badge">Frame</span>
-          <span id="selectedName" title=""></span>
-        </div>
 
+        <!-- Multi-select view -->
         <div id="multiSelect" class="hidden">
           <p class="muted" id="multiCount"></p>
           <div class="align-group">
@@ -116,102 +185,289 @@
               <button type="button" class="btn align" data-align="bottom">Bottom</button>
             </div>
           </div>
-          <button type="button" id="deleteBtn" class="btn danger">Delete selected</button>
+          <button type="button" id="deleteBtn" class="btn danger">Delete selection</button>
         </div>
 
+        <!-- Single item view -->
         <div id="singleSelect" class="hidden">
-          <div class="row two">
-            <label>X
-              <input id="propX" type="number" step="1">
-            </label>
-            <label>Y
-              <input id="propY" type="number" step="1">
-            </label>
-          </div>
-          <div class="row two">
-            <label>Width
-              <input id="propW" type="number" step="1">
-            </label>
-            <label>Height
-              <input id="propH" type="number" step="1">
-            </label>
-          </div>
-          <div class="row two">
-            <label>Rotation
-              <input id="propRotation" type="number" step="1">
-            </label>
-            <label>Name
-              <input id="propName" type="text" spellcheck="false">
-            </label>
+
+          <!-- Position section -->
+          <div class="prop-section">
+            <div class="prop-section-header" onclick="toggleSection(this)">
+              <span class="prop-section-title">Position</span>
+              <span class="prop-section-arrow">▾</span>
+            </div>
+            <div class="prop-section-body">
+              <div class="prop-row two">
+                <label class="prop-label">X</label>
+                <input id="propX" type="number" step="1">
+              </div>
+              <div class="prop-row two">
+                <label class="prop-label">Y</label>
+                <input id="propY" type="number" step="1">
+              </div>
+              <div class="prop-row two">
+                <label class="prop-label">Rotation</label>
+                <input id="propRotation" type="number" step="1">
+              </div>
+            </div>
           </div>
 
-          <label class="field-label" for="propRadius">
-            Border radius <span id="radiusValue">0</span>
-          </label>
-          <input id="propRadius" type="range" min="0" max="100" step="1">
-
-          <label class="field-label" for="propOpacity">
-            Opacity <span id="opacityValue">100%</span>
-          </label>
-          <input id="propOpacity" type="range" min="0" max="100" step="1">
-
-          <div class="color-row">
-            <input id="propColorWheel" type="color" aria-label="Color wheel">
-            <input id="propColorHex" type="text" maxlength="7" spellcheck="false"
-                   placeholder="#6C63FF" aria-label="Hex color">
+          <!-- Layout section -->
+          <div class="prop-section">
+            <div class="prop-section-header" onclick="toggleSection(this)">
+              <span class="prop-section-title">Layout</span>
+              <span class="prop-section-arrow">▾</span>
+            </div>
+            <div class="prop-section-body">
+              <div class="prop-row two">
+                <label class="prop-label">W</label>
+                <input id="propW" type="number" step="1">
+                <label class="prop-label">H</label>
+                <input id="propH" type="number" step="1">
+                <button type="button" id="propLockAspect" class="prop-btn" title="Lock aspect ratio">⟲</button>
+              </div>
+              <div class="prop-row two">
+                <label class="prop-label">Min W</label>
+                <input id="propMinW" type="number" step="1" min="10">
+                <label class="prop-label">Min H</label>
+                <input id="propMinH" type="number" step="1" min="10">
+              </div>
+              <div class="prop-row two">
+                <label class="prop-label">Max W</label>
+                <input id="propMaxW" type="number" step="1">
+                <label class="prop-label">Max H</label>
+                <input id="propMaxH" type="number" step="1">
+              </div>
+              <div class="prop-row two">
+                <label class="prop-label">Name</label>
+                <input id="propName" type="text" spellcheck="false">
+              </div>
+            </div>
           </div>
-          <div id="recentColors" class="color-row" style="margin-top:8px">
-            <span class="field-label" style="margin:0">Recent</span>
-          </div>
-          <p id="colorError" class="error hidden">Use a hex color like #6C63FF.</p>
 
-          <!-- Frame options -->
-          <div id="frameFields" class="hidden">
-            <label class="field-label" for="propClip">
-              Clip content <span id="clipValue">on</span>
-            </label>
-            <input id="propClip" type="checkbox" role="switch" aria-label="Clip content">
+          <!-- Constraints section (child items only) -->
+          <div id="constraintFields" class="prop-section hidden">
+            <div class="prop-section-header" onclick="toggleSection(this)">
+              <span class="prop-section-title">Constraints</span>
+              <span class="prop-section-arrow">▾</span>
+            </div>
+            <div class="prop-section-body">
+              <div class="prop-row two">
+                <label class="prop-label">Horizontal</label>
+                <select id="propConstraintH">
+                  <option value="left">Left</option>
+                  <option value="center">Center</option>
+                  <option value="right">Right</option>
+                  <option value="scale">Scale</option>
+                </select>
+                <label class="prop-label">Vertical</label>
+                <select id="propConstraintV">
+                  <option value="top">Top</option>
+                  <option value="center">Center</option>
+                  <option value="bottom">Bottom</option>
+                  <option value="scale">Scale</option>
+                </select>
+              </div>
+            </div>
           </div>
 
-          <!-- Text options: shown only when a Text item is selected -->
-          <div id="textFields" class="hidden">
-            <label class="field-label" for="propText">Text</label>
-            <textarea id="propText" rows="2" maxlength="200" spellcheck="false"
-                      placeholder="Type your text"></textarea>
-            <div class="row two">
-              <label>Font size
+          <!-- Grid section (frames only) -->
+          <div id="gridFields" class="prop-section hidden">
+            <div class="prop-section-header" onclick="toggleSection(this)">
+              <span class="prop-section-title">Grid</span>
+              <span class="prop-section-arrow">▾</span>
+            </div>
+            <div class="prop-section-body">
+              <div class="prop-row">
+                <label class="prop-label">Grid type</label>
+                <select id="propGridType">
+                  <option value="columns">Columns</option>
+                  <option value="rows">Rows</option>
+                  <option value="pixel">Pixel grid</option>
+                </select>
+              </div>
+              <div id="gridColumnsRow" class="prop-row two">
+                <label class="prop-label">Columns</label>
+                <input id="propGridColumns" type="number" min="1" max="100" step="1">
+                <label class="prop-label">Gutter</label>
+                <input id="propGridGutter" type="number" min="0" max="200" step="1">
+                <label class="prop-label">Margin</label>
+                <input id="propGridMargin" type="number" min="0" max="200" step="1">
+              </div>
+              <div id="gridRowsRow" class="prop-row two" style="display:none">
+                <label class="prop-label">Rows</label>
+                <input id="propGridRows" type="number" min="1" max="100" step="1">
+              </div>
+              <div id="gridPixelRow" class="prop-row two" style="display:none">
+                <label class="prop-label">Pixel size</label>
+                <select id="propGridPixelSize">
+                  <option value="4">4 px</option>
+                  <option value="8">8 px</option>
+                </select>
+              </div>
+              <div class="prop-row">
+                <label class="prop-label">Include in export</label>
+                <input id="propIncludeGridExport" type="checkbox" role="switch" aria-label="Include grid in export">
+                <span id="includeGridExportValue" class="prop-value">off</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Appearance section -->
+          <div class="prop-section">
+            <div class="prop-section-header" onclick="toggleSection(this)">
+              <span class="prop-section-title">Appearance</span>
+              <span class="prop-section-arrow">▾</span>
+            </div>
+            <div class="prop-section-body">
+              <div class="prop-row">
+                <label class="prop-label">Opacity</label>
+                <input id="propOpacity" type="range" min="0" max="100" step="1">
+                <span id="opacityValue" class="prop-value">100%</span>
+              </div>
+              <div class="prop-row">
+                <label class="prop-label">Corner radius</label>
+                <input id="propRadius" type="range" min="0" max="100" step="1">
+                <span id="radiusValue" class="prop-value">0</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Fill section -->
+          <div class="prop-section">
+            <div class="prop-section-header" onclick="toggleSection(this)">
+              <span class="prop-section-title">Fill</span>
+              <span class="prop-section-arrow">▾</span>
+            </div>
+            <div class="prop-section-body">
+              <div class="prop-row">
+                <label class="prop-label">Color</label>
+                <div class="color-row">
+                  <select id="propColorVar" title="Color variable">
+                    <option value="">None (use hex)</option>
+                  </select>
+                  <input id="propColorSwatch" type="color" aria-label="Fill color swatch">
+                  <input id="propColorWheel" type="color" aria-label="Color wheel">
+                  <input id="propColorHex" type="text" maxlength="7" spellcheck="false"
+                         placeholder="D9D9D9" aria-label="Hex color">
+                </div>
+              </div>
+              <div class="prop-row">
+                <label class="prop-label">Opacity</label>
+                <input id="propFillOpacity" type="range" min="0" max="100" step="1">
+                <span id="fillOpacityValue" class="prop-value">100%</span>
+              </div>
+              <button type="button" id="addFillBtn" class="btn small">+ Fill</button>
+              <p id="colorError" class="error hidden">Use a hex color like D9D9D9.</p>
+            </div>
+          </div>
+
+          <!-- Stroke section -->
+          <div class="prop-section">
+            <div class="prop-section-header" onclick="toggleSection(this)">
+              <span class="prop-section-title">Stroke</span>
+              <span class="prop-section-arrow">▾</span>
+            </div>
+            <div class="prop-section-body">
+              <div class="prop-row">
+                <label class="prop-label">Color</label>
+                <div class="color-row">
+                  <input id="propStrokeColorWheel" type="color" aria-label="Stroke color wheel">
+                  <input id="propStrokeColorHex" type="text" maxlength="7" spellcheck="false"
+                         placeholder="000000" aria-label="Stroke hex">
+                </div>
+              </div>
+              <div class="prop-row">
+                <label class="prop-label">Width</label>
+                <input id="propStrokeWidth" type="number" min="0" max="50" step="1">
+              </div>
+              <button type="button" id="addStrokeBtn" class="btn small">+ Stroke</button>
+              <p id="strokeError" class="error hidden">Use a hex color like 000000.</p>
+            </div>
+          </div>
+
+          <!-- Effects section -->
+          <div class="prop-section">
+            <div class="prop-section-header" onclick="toggleSection(this)">
+              <span class="prop-section-title">Effects</span>
+              <span class="prop-section-arrow">▾</span>
+            </div>
+            <div class="prop-section-body">
+              <div class="prop-row">
+                <label class="prop-label">Drop shadow</label>
+                <input id="propShadow" type="checkbox" role="switch" aria-label="Drop shadow">
+                <span id="shadowValue" class="prop-value">off</span>
+              </div>
+              <div class="prop-row">
+                <label class="prop-label">Blur</label>
+                <input id="propShadowBlur" type="range" min="0" max="50" step="1">
+                <span id="shadowBlurValue" class="prop-value">4</span>
+              </div>
+              <button type="button" id="addEffectBtn" class="btn small">+ Effect</button>
+            </div>
+          </div>
+
+          <!-- Frame-specific: clip content -->
+          <div id="frameFields" class="prop-section hidden">
+            <div class="prop-section-header" onclick="toggleSection(this)">
+              <span class="prop-section-title">Frame</span>
+              <span class="prop-section-arrow">▾</span>
+            </div>
+            <div class="prop-section-body">
+              <div class="prop-row">
+                <label class="prop-label">Clip content</label>
+                <input id="propClip" type="checkbox" role="switch" aria-label="Clip content">
+                <span id="clipValue" class="prop-value">on</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Text-specific fields -->
+          <div id="textFields" class="prop-section hidden">
+            <div class="prop-section-header" onclick="toggleSection(this)">
+              <span class="prop-section-title">Text</span>
+              <span class="prop-section-arrow">▾</span>
+            </div>
+            <div class="prop-section-body">
+              <div class="prop-row">
+                <label class="prop-label">Text</label>
+                <textarea id="propText" rows="2" maxlength="200" spellcheck="false"
+                          placeholder="Type your text"></textarea>
+              </div>
+              <div class="prop-row two">
+                <label class="prop-label">Font size</label>
                 <input id="propFontSize" type="number" min="6" max="400" step="1">
-              </label>
-              <label>Font weight
+                <label class="prop-label">Weight</label>
                 <select id="propFontWeight">
                   <option value="normal">Normal</option>
                   <option value="bold">Bold</option>
                 </select>
-              </label>
-            </div>
-            <div class="row two">
-              <label>Align
+              </div>
+              <div class="prop-row two">
+                <label class="prop-label">Align</label>
                 <select id="propTextAlign">
                   <option value="left">Left</option>
                   <option value="center">Center</option>
                   <option value="right">Right</option>
                 </select>
-              </label>
-              <label>Color
+                <label class="prop-label">Color</label>
                 <input id="propTextColorWheel" type="color" aria-label="Text color wheel">
-              </label>
+              </div>
+              <input id="propTextColorHex" type="text" maxlength="7" spellcheck="false"
+                     placeholder="000000" aria-label="Text color hex" style="width:100%;margin-top:6px">
+              <p id="textColorError" class="error hidden">Use a hex color like 000000.</p>
             </div>
-            <input id="propTextColorHex" type="text" maxlength="7" spellcheck="false"
-                   placeholder="#000000" aria-label="Text color hex" style="width:100%;margin-top:6px">
-            <p id="textColorError" class="error hidden">Use a hex color like #000000.</p>
           </div>
 
-          <div class="row two">
-            <button type="button" id="frontBtn" class="btn">Bring to front</button>
-            <button type="button" id="backBtn" class="btn">Send to back</button>
+          <!-- Actions -->
+          <div class="prop-actions">
+            <div class="row two">
+              <button type="button" id="frontBtn" class="btn">Bring to front</button>
+              <button type="button" id="backBtn" class="btn">Send to back</button>
+            </div>
+            <button type="button" id="deleteBtnSingle" class="btn danger">Delete</button>
           </div>
-
-          <button type="button" id="deleteBtnSingle" class="btn danger">Delete</button>
           <p id="sizeHint" class="hint"></p>
         </div>
       </form>
@@ -220,7 +476,7 @@
     <!-- Dev mode code panel -->
     <aside class="code-panel hidden" aria-label="Developer code" id="codePanel">
       <h2>Code</h2>
-      <p id="codeNoSelection" class="muted">Select an item to see its HTML and CSS.</p>
+      <div id="codeNoSelection" class="muted">Select an item to see its HTML and CSS.</div>
       <div id="codeForm" class="hidden">
         <div class="field-label">HTML <button type="button" id="copyHtmlBtn" class="btn small">Copy</button></div>
         <pre id="codeHtml" class="code-pre"></pre>
@@ -244,8 +500,8 @@
       <button type="button" class="tool-btn" data-tool="rect" title="Rectangle tool (R)">
         <span class="tool-icon">▭</span><span class="tool-label">Rectangle</span>
       </button>
-      <button type="button" class="tool-btn" data-tool="circle" title="Circle tool (C)">
-        <span class="tool-icon">◯</span><span class="tool-label">Circle</span>
+      <button type="button" class="tool-btn" data-tool="circle" title="Ellipse tool (O)">
+        <span class="tool-icon">◯</span><span class="tool-label">Ellipse</span>
       </button>
       <button type="button" class="tool-btn" data-tool="text" title="Text tool (T)">
         <span class="tool-icon">T</span><span class="tool-label">Text</span>
@@ -256,6 +512,7 @@
       <button type="button" id="zoomOutBtn">−</button>
       <span id="zoomValue">100%</span>
       <button type="button" id="zoomInBtn">+</button>
+      <button type="button" id="zoomFitBtn" title="Zoom to fit (Shift+1)">Fit</button>
     </div>
   </div>
 
@@ -269,6 +526,41 @@
     <span>An earlier design was found in your browser.</span>
     <button type="button" id="restoreBtn">Restore last session</button>
     <button type="button" id="dismissBanner">Dismiss</button>
+  </div>
+
+  <!-- Shortcut help panel -->
+  <div id="shortcutHelp" class="help-panel hidden" role="dialog" aria-modal="true">
+    <div class="help-panel-content">
+      <h2>Keyboard shortcuts</h2>
+      <table>
+        <tr><td>V</td><td>Select tool</td></tr>
+        <tr><td>F</td><td>Frame tool</td></tr>
+        <tr><td>R</td><td>Rectangle tool</td></tr>
+        <tr><td>O</td><td>Ellipse tool</td></tr>
+        <tr><td>T</td><td>Text tool</td></tr>
+        <tr><td>Escape</td><td>Deselect / Select tool</td></tr>
+        <tr><td>Ctrl + Z</td><td>Undo</td></tr>
+        <tr><td>Ctrl + Y</td><td>Redo</td></tr>
+        <tr><td>Ctrl + C</td><td>Copy</td></tr>
+        <tr><td>Ctrl + V</td><td>Paste</td></tr>
+        <tr><td>Ctrl + D</td><td>Duplicate</td></tr>
+        <tr><td>Ctrl + G</td><td>Group selected</td></tr>
+        <tr><td>Ctrl + Shift + G</td><td>Ungroup</td></tr>
+        <tr><td>Ctrl + Shift + E</td><td>Export all frames</td></tr>
+        <tr><td>Ctrl + Shift + 4</td><td>Export selection</td></tr>
+        <tr><td>Delete</td><td>Delete selected</td></tr>
+        <tr><td>Arrows</td><td>Nudge 1 px</td></tr>
+        <tr><td>Shift + Arrows</td><td>Nudge 10 px</td></tr>
+        <tr><td>Shift + click</td><td>Add to selection</td></tr>
+        <tr><td>Space + drag</td><td>Pan canvas</td></tr>
+        <tr><td>Ctrl + scroll</td><td>Zoom toward pointer</td></tr>
+        <tr><td>Shift + 1</td><td>Zoom to fit</td></tr>
+        <tr><td>Alt + drag</td><td>Turn off grid snap</td></tr>
+        <tr><td>?</td><td>Show this help</td></tr>
+      </table>
+      <button type="button" id="closeHelp">Close</button>
+      <p class="help-hint">Press ? again or Escape to close.</p>
+    </div>
   </div>
 
   <script src="{{ url_for('static', filename='script.js') }}"></script>

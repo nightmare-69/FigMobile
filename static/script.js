@@ -2,9 +2,14 @@
 // The browser draws the design. Flask stores the shapes and makes exports.
 
 // Frame sizes for the dropdown.
+// Keep this in sync with FRAME_PRESETS in brain.py.
 const FRAME_PRESETS = {
-  iphone14: { width: 390, height: 844 },
-  android: { width: 412, height: 915 },
+  iphone14:   { label: "iPhone 14 / 15",   width: 390,  height: 844,  group: "iPhone" },
+  iphone14p:  { label: "iPhone 14 Pro Max", width: 430,  height: 932,  group: "iPhone" },
+  iphonese:   { label: "iPhone SE",         width: 375,  height: 667,  group: "iPhone" },
+  pixel7:     { label: "Pixel 7",           width: 412,  height: 915,  group: "Android" },
+  galaxys23:  { label: "Samsung Galaxy S23",width: 360,  height: 780,  group: "Android" },
+  ipad:       { label: "Tablet (iPad)",     width: 768,  height: 1024, group: "Tablet" },
 };
 const MIN_FRAME = 100;
 const MAX_FRAME = 2000;
@@ -30,8 +35,15 @@ let drag = null;       // Info about the current drag (move / resize / pan).
 let layerDragId = null; // Id of the Layers row being dragged.
 let collapsed = new Set(); // Frame ids that are collapsed in Layers.
 let recentColors = []; // Last colors used, most recent first.
+let layerSearchFilter = ""; // Filters the layers list by name.
 let devMode = false;
 let keys = new Set();  // Holds keys currently down (e.g. "Space").
+let marquee = null;    // { startX, startY, el } for marquee selection.
+const SMART_GUIDE_THRESHOLD = 4; // px
+let rulersVisible = false;  // Rulers are hidden by default.
+// Layout grid state.
+let gridOverlay = null;     // The grid overlay element (created lazily).
+let gridLines = [];         // Individual grid line elements.
 
 // Short helper: get an element by id.
 const $ = (id) => document.getElementById(id);
@@ -40,7 +52,10 @@ const workspace = $("workspace");
 const canvasScroll = $("canvasScroll");
 const canvasPanel = $("canvasViewport");
 const layersList = $("layersList");
+const layerSearch = $("layerSearch");
 const presetSelect = $("preset");
+const fileNameInput = $("fileName");
+let fileName = "Untitled";
 const customSize = $("customSize");
 const customWidth = $("customWidth");
 const customHeight = $("customHeight");
@@ -51,6 +66,20 @@ const importFile = $("importFile");
 const codePanel = $("codePanel");
 const propertiesPanel = $("propertiesPanel");
 const devToggle = $("devModeToggle");
+const darkModeToggle = $("darkModeToggle");
+let darkMode = false;
+const shortcutHelp = $("shortcutHelp");
+const gridToggle = $("gridToggle");
+const constraintHInput = $("propConstraintH");
+const constraintVInput = $("propConstraintV");
+const propMinW = $("propMinW");
+const propMinH = $("propMinH");
+const propMaxW = $("propMaxW");
+const propMaxH = $("propMaxH");
+let colorVariables = [];  // List of {id, name, value} color variables
+const variableSelect = $("variableSelect");
+const manageVarsBtn = $("manageVarsBtn");
+const propColorVar = $("propColorVar");
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -187,6 +216,11 @@ function saveSession() {
       selectedId: selectedIds.size === 1 ? selectedId : null,
     };
     localStorage.setItem(SESSION_KEY, JSON.stringify(payload));
+    setStatus("Saved.");
+    setTimeout(() => {
+      const status = $("status");
+      if (status.textContent === "Saved.") status.textContent = "Ready.";
+    }, 1500);
   } catch {
     // localStorage may be blocked in some browsers; ignore silently.
   }
@@ -202,6 +236,9 @@ function setZoom(next) {
   workspace.style.transform = `scale(${zoom})`;
   $("zoomValue").textContent = `${Math.round(zoom * 100)}%`;
   drawRulers();
+  // Scale the dot grid with zoom so it always looks subtle.
+  const gridSize = 20 * zoom;
+  canvasScroll.style.backgroundSize = `${gridSize}px ${gridSize}px`;
 }
 
 // Zoom so the point under the client coordinates stays on screen.
@@ -257,12 +294,215 @@ function drawRulers() {
   }
 }
 
+// Zoom so all frames fit in the viewport with some padding.
+function zoomFit() {
+  const allFrames = frames();
+  if (allFrames.length === 0) {
+    setZoom(1);
+    return;
+  }
+  const rect = canvasPanel.getBoundingClientRect();
+  const availW = rect.width - 48; // room for rulers
+  const availH = rect.height - 48;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const frame of allFrames) {
+    minX = Math.min(minX, frame.x);
+    minY = Math.min(minY, frame.y);
+    maxX = Math.max(maxX, frame.x + frame.width);
+    maxY = Math.max(maxY, frame.y + frame.height);
+  }
+  const contentW = maxX - minX + 80; // padding
+  const contentH = maxY - minY + 80;
+  let fitZoom = Math.min(availW / contentW, availH / contentH);
+  fitZoom = clamp(fitZoom, ZOOM_MIN, ZOOM_MAX);
+  // Center the content after fitting.
+  setZoom(fitZoom);
+  const contentCx = (minX + maxX) / 2;
+  const contentCy = (minY + maxY) / 2;
+  const viewCx = (contentW) / 2;
+  const viewCy = (contentH) / 2;
+  canvasScroll.scrollLeft = contentCx * zoom - viewCx * zoom + 24;
+  canvasScroll.scrollTop = contentCy * zoom - viewCy * zoom + 24;
+  drawRulers();
+}
+
 // Convert screen coordinates to logical design coordinates.
+// The canvas fills the panel (rulers hidden by default), so no ruler offset.
 function toLogical(clientX, clientY) {
   const rect = canvasPanel.getBoundingClientRect();
-  const x = (clientX - rect.left - 24 + canvasScroll.scrollLeft) / zoom;
-  const y = (clientY - rect.top - 24 + canvasScroll.scrollTop) / zoom;
+  const x = (clientX - rect.left + canvasScroll.scrollLeft) / zoom;
+  const y = (clientY - rect.top + canvasScroll.scrollTop) / zoom;
   return { x, y };
+}
+
+// ---------------------------------------------------------------------------
+// Layout grid (drawn over the selected frame only)
+// ---------------------------------------------------------------------------
+
+// Ensure the grid overlay element exists.
+function ensureGridOverlay() {
+  if (!gridOverlay) {
+    gridOverlay = document.createElement("div");
+    gridOverlay.className = "grid-overlay";
+    workspace.appendChild(gridOverlay);
+  }
+  return gridOverlay;
+}
+
+function clearGridLines() {
+  for (const line of gridLines) {
+    line.remove();
+  }
+  gridLines = [];
+}
+
+function addGridLine(parent, x, y, w, h, isVertical) {
+  const line = document.createElement("div");
+  line.className = isVertical ? "grid-line-v" : "grid-line-h";
+  line.style.left = `${x}px`;
+  line.style.top = `${y}px`;
+  line.style.width = `${w}px`;
+  line.style.height = `${h}px`;
+  line.style.display = "block";
+  parent.appendChild(line);
+  gridLines.push(line);
+}
+
+// Draw grid lines over the given frame, based on its saved grid settings.
+function drawGrid(frame) {
+  clearGridLines();
+  ensureGridOverlay();
+  if (!frame || !frame.grid_enabled) {
+    gridOverlay.style.display = "none";
+    return;
+  }
+
+  const g = frame;
+  const w = frame.width;
+  const h = frame.height;
+
+  if (g.grid_type === "columns") {
+    const cols = Math.max(1, g.grid_columns || 4);
+    const gutter = g.grid_gutter || 20;
+    const margin = g.grid_margin || 20;
+    const available = w - 2 * margin;
+    if (available > 0 && cols > 1) {
+      const colW = available / cols;
+      for (let i = 1; i < cols; i++) {
+        const x = margin + i * colW;
+        addGridLine(gridOverlay, x, 0, 1, h, true);
+      }
+    }
+  } else if (g.grid_type === "rows") {
+    const rows = Math.max(1, g.grid_rows || 4);
+    const gutter = g.grid_gutter || 20;
+    const margin = g.grid_margin || 20;
+    const available = h - 2 * margin;
+    if (available > 0 && rows > 1) {
+      const rowH = available / rows;
+      for (let i = 1; i < rows; i++) {
+        const y = margin + i * rowH;
+        addGridLine(gridOverlay, 0, y, w, 1, false);
+      }
+    }
+  } else if (g.grid_type === "pixel") {
+    const size = Math.max(1, g.grid_pixel_size || 4);
+    for (let x = size; x < w; x += size) {
+      addGridLine(gridOverlay, x, 0, 1, h, true);
+    }
+    for (let y = size; y < h; y += size) {
+      addGridLine(gridOverlay, 0, y, w, 1, false);
+    }
+  }
+
+  gridOverlay.style.left = `${frame.x}px`;
+  gridOverlay.style.top = `${frame.y}px`;
+  gridOverlay.style.width = `${w}px`;
+  gridOverlay.style.height = `${h}px`;
+  gridOverlay.style.display = "block";
+}
+
+// Hide the grid overlay.
+function hideGrid() {
+  clearGridLines();
+  if (gridOverlay) {
+    gridOverlay.style.display = "none";
+  }
+}
+
+// Snap a value to the grid based on the frame's settings.
+function snapToGrid(value, frame, isHorizontal) {
+  if (!frame || !frame.grid_enabled) return Math.round(value);
+  const g = frame;
+  const size = isHorizontal ? g.grid_pixel_size : g.grid_pixel_size;
+  if (g.grid_type === "pixel") {
+    return Math.round(value / size) * size;
+  }
+  // For columns/rows, snap to the pixel size as a fallback.
+  return Math.round(value / size) * size;
+}
+
+// Toggle the grid checkbox from the top bar.
+function toggleGrid() {
+  const enabled = gridToggle.checked;
+  const shape = currentShape();
+  if (!shape || shape.type !== "frame") {
+    gridToggle.checked = !enabled;
+    setStatus("Select a frame to enable the grid.", true);
+    return;
+  }
+  savePatch({ grid_enabled: enabled });
+}
+
+// Toggle dark mode.
+async function toggleDarkMode() {
+  darkMode = darkModeToggle.checked;
+  document.body.classList.toggle("dark-mode", darkMode);
+  try {
+    localStorage.setItem("mobile-ui-dark-mode", darkMode ? "1" : "0");
+  } catch {
+    // Ignore errors.
+  }
+  // Flip the "surface" color variable so frames using it update live.
+  const surface = colorVariables.find((v) => v.name === "surface");
+  if (surface) {
+    try {
+      await api("/api/color-variables/" + surface.id, {
+        method: "PUT",
+        body: JSON.stringify({ value: darkMode ? "#1a1a1a" : "#ffffff" }),
+      });
+      loadColorVariables();
+    } catch {
+      // Ignore errors.
+    }
+  } else {
+    try {
+      await api("/api/color-variables", {
+        method: "POST",
+        body: JSON.stringify({ name: "surface", value: darkMode ? "#1a1a1a" : "#ffffff" }),
+      }).then((v) => {
+        colorVariables.push(v);
+        renderVariableSelect();
+      });
+    } catch {
+      // Ignore errors.
+    }
+  }
+}
+
+// Toggle rulers visibility.
+function toggleRulers() {
+  rulersVisible = !rulersVisible;
+  for (const id of ["rulerCorner", "rulerTop", "rulerLeft"]) {
+    $(id).classList.toggle("hidden", !rulersVisible);
+  }
+  // When rulers show, the canvas scroll area starts below/right of them.
+  const offset = rulersVisible ? 24 : 0;
+  canvasScroll.style.top = `${offset}px`;
+  canvasScroll.style.left = `${offset}px`;
+  canvasScroll.style.right = rulersVisible ? "0" : "0";
+  canvasScroll.style.bottom = rulersVisible ? "0" : "0";
+  drawRulers();
 }
 
 // ---------------------------------------------------------------------------
@@ -322,10 +562,10 @@ function buildShape(shape, layerIndex) {
     el.appendChild(span);
   } else if (shape.type === "circle") {
     el.style.borderRadius = "50%";
-    el.style.background = hexToRgba(shape.color, shape.opacity);
+    el.style.background = hexToRgba(resolveColor(shape), shape.opacity);
   } else {
     el.style.borderRadius = `${shape.radius}px`;
-    el.style.background = hexToRgba(shape.color, shape.opacity);
+    el.style.background = hexToRgba(resolveColor(shape), shape.opacity);
   }
 
   if (selectedIds.size === 1 && shape.id === selectedId && !shape.locked) {
@@ -358,7 +598,7 @@ function buildFrame(frame, layerIndex) {
   const body = document.createElement("div");
   body.className = "frame-body";
   body.style.borderRadius = `${frame.radius}px`;
-  body.style.background = hexToRgba(frame.color, frame.opacity);
+  body.style.background = hexToRgba(resolveColor(frame), frame.opacity);
   body.style.overflow = frame.clip === false ? "visible" : "hidden";
   if (frame.rotation) body.style.transform = `rotate(${frame.rotation}deg)`;
 
@@ -389,6 +629,13 @@ function render() {
   renderLayers();
   syncProperties();
   drawRulers();
+  // Draw grid over the selected frame (if any).
+  const shape = currentShape();
+  if (shape && shape.type === "frame") {
+    drawGrid(shape);
+  } else {
+    hideGrid();
+  }
 }
 
 function selectIds(ids) {
@@ -443,12 +690,12 @@ function previewSelected() {
     if (span) span.textContent = shape.text;
   } else if (shape.type === "circle") {
     el.style.borderRadius = "50%";
-    el.style.background = hexToRgba(shape.color, shape.opacity);
+    el.style.background = hexToRgba(resolveColor(shape), shape.opacity);
   } else if (shape.type === "image") {
     el.style.backgroundImage = `url(${shape.src || ""})`;
   } else {
     el.style.borderRadius = `${shape.radius}px`;
-    el.style.background = hexToRgba(shape.color, shape.opacity);
+    el.style.background = hexToRgba(resolveColor(shape), shape.opacity);
   }
 }
 
@@ -481,6 +728,14 @@ function updateGeometryElement(shape) {
     $("propW").value = shape.width;
     $("propH").value = shape.height;
   }
+
+  // Redraw grid over the frame when it moves or resizes.
+  if (shape.type === "frame" && shape.id === selectedId) {
+    drawGrid(shape);
+  } else if (shape.type !== "frame" && selectedId) {
+    const selFrame = findShape(selectedId);
+    if (selFrame && selFrame.type === "frame") drawGrid(selFrame);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -490,12 +745,20 @@ function updateGeometryElement(shape) {
 function renderLayers() {
   layersList.innerHTML = "";
   const allFrames = frames().slice().reverse(); // Front layer on top.
+  const filter = layerSearchFilter.toLowerCase();
 
   for (const frame of allFrames) {
-    layersList.appendChild(buildLayerRow(frame, false));
-    if (!collapsed.has(frame.id)) {
-      const children = childrenOf(frame.id).slice().reverse();
-      for (const child of children) layersList.appendChild(buildLayerRow(child, true));
+    const frameMatch = frame.name.toLowerCase().includes(filter);
+    if (frameMatch || !filter) {
+      layersList.appendChild(buildLayerRow(frame, false));
+      if (!collapsed.has(frame.id)) {
+        const children = childrenOf(frame.id).slice().reverse();
+        for (const child of children) {
+          if (child.name.toLowerCase().includes(filter) || !filter) {
+            layersList.appendChild(buildLayerRow(child, true));
+          }
+        }
+      }
     }
   }
 }
@@ -565,6 +828,15 @@ function buildLayerRow(shape, isChild) {
     if (event.target.closest("button, input")) return;
     if (event.shiftKey) toggleSelect(shape.id);
     else selectShape(shape.id);
+  });
+
+  // Right-click context menu on a layer row.
+  row.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    if (!event.target.closest("button, input")) {
+      selectShape(shape.id);
+      showLayerContextMenu(event.clientX, event.clientY, shape.id);
+    }
   });
 
   // Double-click the name to rename it.
@@ -705,6 +977,72 @@ async function dropLayer(targetId) {
   }
 }
 
+// ---------- Layers context menu ----------
+
+let ctxMenuTargetId = null;
+
+function showLayerContextMenu(x, y, shapeId) {
+  ctxMenuTargetId = shapeId;
+  const menu = $("layerContextMenu");
+  const groupBtn = menu.querySelector('[data-action="group"]');
+  const shape = findShape(shapeId);
+  // Group is only available when 2+ items are selected.
+  if (groupBtn) {
+    groupBtn.style.display = selectedIds.size >= 2 ? "block" : "none";
+  }
+  menu.style.left = `${x}px`;
+  menu.style.top = `${y}px`;
+  menu.classList.remove("hidden");
+}
+
+function hideLayerContextMenu() {
+  $("layerContextMenu").classList.add("hidden");
+  ctxMenuTargetId = null;
+}
+
+async function runLayerAction(action) {
+  const id = ctxMenuTargetId;
+  if (!id) return;
+  const shape = findShape(id);
+  if (!shape) return;
+  try {
+    switch (action) {
+      case "duplicate":
+        await api(`/api/duplicate/${id}`, { method: "POST" });
+        await loadFromServer("Duplicated.");
+        break;
+      case "bringFront":
+        await api(`/api/shapes/${id}/front`, { method: "POST" });
+        await loadFromServer("Brought to front.");
+        break;
+      case "sendBack":
+        await api(`/api/shapes/${id}/back`, { method: "POST" });
+        await loadFromServer("Sent to back.");
+        break;
+      case "group":
+        if (selectedIds.size >= 2) {
+          await api("/api/group", { method: "POST", body: JSON.stringify({ ids: [...selectedIds] }) });
+          await loadFromServer("Grouped.");
+        }
+        break;
+      case "delete":
+        await api(`/api/shapes/${id}`, { method: "DELETE" });
+        await loadFromServer("Deleted.");
+        break;
+      case "lock":
+        await api(`/api/shapes/${id}`, {
+          method: "PUT",
+          body: JSON.stringify({ locked: !shape.locked }),
+        });
+        await loadFromServer(shape.locked ? "Unlocked." : "Locked.");
+        break;
+    }
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+  hideLayerContextMenu();
+}
+
 // ---------------------------------------------------------------------------
 // Talk to Flask
 // ---------------------------------------------------------------------------
@@ -733,6 +1071,44 @@ async function loadFromServer(message) {
   if (message) {
     setStatus(message);
   }
+  // Also fetch color variables.
+  loadColorVariables();
+}
+
+// Fetch color variables from the server.
+async function loadColorVariables() {
+  try {
+    const response = await fetch("/api/color-variables");
+    if (response.ok) {
+      colorVariables = await response.json();
+      renderVariableSelect();
+    }
+  } catch {
+    // Ignore errors - variables are optional.
+  }
+}
+
+// Render the variable dropdown in the Fill section and top bar.
+function renderVariableSelect() {
+  const sel = variableSelect;
+  if (!sel) return;
+  sel.innerHTML = '<option value="">None (use hex)</option>';
+  for (const v of colorVariables) {
+    const opt = document.createElement("option");
+    opt.value = v.id;
+    opt.textContent = `${v.name} (${v.value})`;
+    sel.appendChild(opt);
+  }
+}
+
+// Resolve the effective color for a shape, considering color variables.
+function resolveColor(shape) {
+  if (!shape) return "#000000";
+  if (shape.color_var) {
+    const v = colorVariables.find((v) => v.id === shape.color_var);
+    if (v) return v.value;
+  }
+  return shape.color;
 }
 
 // Save one property change, then reload so clamped values show correctly.
@@ -783,6 +1159,26 @@ function frameSizeFromToolbar() {
   customWidth.value = width;
   customHeight.value = height;
   return { width, height };
+}
+
+// Apply a frame preset to the selected frame, keeping its position.
+async function applyPresetToSelected(presetKey) {
+  const preset = FRAME_PRESETS[presetKey];
+  if (!preset) return;
+  const shape = currentShape();
+  if (!shape || shape.type !== "frame") {
+    setStatus("Select a frame to apply a preset size.", true);
+    return;
+  }
+  try {
+    await api(`/api/shapes/${shape.id}`, {
+      method: "PUT",
+      body: JSON.stringify({ width: preset.width, height: preset.height }),
+    });
+    await loadFromServer(`Resized ${shape.name} to ${preset.width} × ${preset.height}.`);
+  } catch (error) {
+    setStatus(error.message, true);
+  }
 }
 
 // The selected frame, or the frame of the selected shape. If nothing is
@@ -1004,6 +1400,42 @@ async function alignSelected(alignment) {
   }
 }
 
+async function groupSelected() {
+  const ids = [...selectedIds];
+  if (ids.length < 2) {
+    setStatus("Select at least two items to group.");
+    return;
+  }
+  try {
+    await api("/api/group", { method: "POST", body: JSON.stringify({ ids }) });
+    await loadFromServer("Grouped.");
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+async function ungroupSelected() {
+  const id = selectedId;
+  if (!id) return;
+  try {
+    await api(`/api/shapes/${id}/ungroup`, { method: "POST" });
+    await loadFromServer("Ungrouped.");
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+function toggleShortcutHelp() {
+  const el = $("shortcutHelp");
+  if (!el) return;
+  const showing = !el.classList.contains("hidden");
+  el.classList.toggle("hidden");
+  if (!showing) {
+    // Focus the panel so Escape closes it.
+    el.querySelector("button")?.focus();
+  }
+}
+
 async function undoCommand() {
   await api("/api/undo", { method: "POST" });
   await loadFromServer("Undid.");
@@ -1096,12 +1528,64 @@ function syncProperties() {
   $("radiusValue").textContent = shape.radius;
   $("propOpacity").value = shape.opacity;
   $("opacityValue").textContent = `${shape.opacity}%`;
-  $("propColorWheel").value = shape.color.toLowerCase();
-  $("propColorHex").value = shape.color;
+  // Resolve effective color (variable or direct).
+  const effColor = resolveColor(shape);
+  $("propColorVar").value = shape.color_var || "";
+  $("propColorSwatch").value = effColor.toLowerCase();
+  $("propColorWheel").value = effColor.toLowerCase();
+  $("propColorHex").value = effColor;
+
+  // Stroke.
+  $("propStrokeColorWheel").value = shape.stroke_color.toLowerCase();
+  $("propStrokeColorHex").value = shape.stroke_color;
+  $("propStrokeWidth").value = shape.stroke_width;
+
+  // Effects / shadow.
+  $("propShadow").checked = shape.shadow === true;
+  $("shadowValue").textContent = shape.shadow === true ? "on" : "off";
+  $("propShadowBlur").value = shape.shadow_blur;
+  $("shadowBlurValue").textContent = shape.shadow_blur;
 
   $("propClip").checked = shape.clip !== false;
   $("clipValue").textContent = shape.clip === false ? "off" : "on";
   $("frameFields").classList.toggle("hidden", !isFrame);
+
+  // Grid section (frames only).
+  const gridFields = $("gridFields");
+  if (gridFields) {
+    gridFields.classList.toggle("hidden", !isFrame);
+    if (isFrame) {
+      $("propGridType").value = shape.grid_type;
+      $("propGridColumns").value = shape.grid_columns;
+      $("propGridGutter").value = shape.grid_gutter;
+      $("propGridMargin").value = shape.grid_margin;
+      $("propGridRows").value = shape.grid_rows;
+      $("propGridPixelSize").value = shape.grid_pixel_size;
+      $("propIncludeGridExport").checked = shape.include_grid_export === true;
+      $("includeGridExportValue").textContent = shape.include_grid_export === true ? "on" : "off";
+      // Show/hide type-specific rows.
+      const type = shape.grid_type;
+      $("gridColumnsRow").style.display = type === "columns" ? "" : "none";
+      $("gridRowsRow").style.display = type === "rows" ? "" : "none";
+      $("gridPixelRow").style.display = type === "pixel" ? "" : "none";
+    }
+  }
+
+  // Constraints section (child items only).
+  const constraintFields = $("constraintFields");
+  if (constraintFields) {
+    constraintFields.classList.toggle("hidden", isFrame);
+    if (!isFrame) {
+      $("propConstraintH").value = shape.constraint_h || "left";
+      $("propConstraintV").value = shape.constraint_v || "top";
+    }
+  }
+
+  // Min/max size limits (all items).
+  $("propMinW").value = shape.min_w || MIN_RECT_SIZE;
+  $("propMinH").value = shape.min_h || MIN_RECT_SIZE;
+  $("propMaxW").value = shape.max_w || MAX_FRAME_SIZE;
+  $("propMaxH").value = shape.max_h || MAX_FRAME_SIZE;
 
   // Text options are shown only for a Text item.
   $("textFields").classList.toggle("hidden", !isText);
@@ -1124,9 +1608,39 @@ function syncProperties() {
   $("propName").disabled = locked;
   $("propRadius").disabled = isCircle || locked;
   $("propOpacity").disabled = locked;
+  $("propColorSwatch").disabled = locked;
   $("propColorWheel").disabled = locked;
   $("propColorHex").disabled = locked;
+  $("propStrokeColorWheel").disabled = locked;
+  $("propStrokeColorHex").disabled = locked;
+  $("propStrokeWidth").disabled = locked;
+  $("propShadow").disabled = locked;
+  $("propShadowBlur").disabled = locked;
   $("propClip").disabled = locked;
+
+  // Update the preset dropdown to match the selected frame's size.
+  if (isFrame && presetSelect) {
+    let matched = null;
+    for (const [key, p] of Object.entries(FRAME_PRESETS)) {
+      if (p.width === shape.width && p.height === shape.height) {
+        matched = key;
+        break;
+      }
+    }
+    presetSelect.value = matched || "custom";
+    customSize.classList.toggle("hidden", presetSelect.value !== "custom");
+  }
+
+  // Grid toggle reflects the selected frame's grid state.
+  if (gridToggle) {
+    if (isFrame) {
+      gridToggle.checked = shape.grid_enabled === true;
+      gridToggle.disabled = locked;
+    } else {
+      gridToggle.checked = false;
+      gridToggle.disabled = true;
+    }
+  }
 
   if (locked) {
     $("sizeHint").textContent = "This item is locked. Use the lock icon in Layers to unlock it.";
@@ -1196,7 +1710,7 @@ function styleString(shape) {
     `height: ${shape.height}px`,
   ];
   if (shape.type !== "text" && shape.type !== "image") {
-    parts.push(`background: ${hexToRgba(shape.color, shape.opacity)}`);
+    parts.push(`background: ${hexToRgba(resolveColor(shape), shape.opacity)}`);
     parts.push(`border-radius: ${shape.radius}px`);
   }
   if (shape.type === "text") {
@@ -1268,6 +1782,15 @@ function copyCode(kind) {
   });
 }
 
+function toggleSection(header) {
+  const section = header.parentElement;
+  section.classList.toggle("hidden");
+  const arrow = header.querySelector(".prop-section-arrow");
+  if (arrow) {
+    arrow.textContent = section.classList.contains("hidden") ? "▸" : "▾";
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Select, drag and resize on the canvas
 // ---------------------------------------------------------------------------
@@ -1296,10 +1819,10 @@ function resizeGeometry(shape, info, dx, dy, keepRatio) {
   const dir = info.dir;
   const isFrame = shape.type === "frame";
   const frame = isFrame ? null : findShape(shape.parent);
-  const minW = isFrame ? MIN_FRAME : MIN_SHAPE;
-  const minH = isFrame ? MIN_FRAME : MIN_SHAPE;
-  const maxW = isFrame ? MAX_FRAME : (frame ? frame.width : MAX_FRAME);
-  const maxH = isFrame ? MAX_FRAME : (frame ? frame.height : MAX_FRAME);
+  const minW = isFrame ? Math.max(MIN_FRAME, shape.min_w || MIN_RECT_SIZE) : Math.max(MIN_SHAPE, shape.min_w || MIN_RECT_SIZE);
+  const minH = isFrame ? Math.max(MIN_FRAME, shape.min_h || MIN_RECT_SIZE) : Math.max(MIN_SHAPE, shape.min_h || MIN_RECT_SIZE);
+  const maxW = isFrame ? Math.min(MAX_FRAME, shape.max_w || MAX_FRAME_SIZE) : Math.min(frame ? frame.width : MAX_FRAME, shape.max_w || MAX_FRAME_SIZE);
+  const maxH = isFrame ? Math.min(MAX_FRAME, shape.max_h || MAX_FRAME_SIZE) : Math.min(frame ? frame.height : MAX_FRAME, shape.max_h || MAX_FRAME_SIZE);
 
   let left = orig.x;
   let right = orig.x + orig.width;
@@ -1383,6 +1906,99 @@ function showSizeTooltip(clientX, clientY, width, height) {
   sizeTooltipTimer = setTimeout(() => { tip.classList.add("hidden"); }, 1500);
 }
 
+// Show pink smart-guide lines when a shape's edge nears another item's edge.
+let smartGuides = [];
+
+function clearSmartGuides() {
+  for (const g of smartGuides) {
+    g.remove();
+  }
+  smartGuides = [];
+}
+
+function addSmartGuide(el, x, y, w, h, isVertical) {
+  el.style.left = `${x}px`;
+  el.style.top = `${y}px`;
+  el.style.width = `${w}px`;
+  el.style.height = `${h}px`;
+  el.style.display = "block";
+  workspace.appendChild(el);
+  smartGuides.push(el);
+}
+
+function updateSmartGuides(shape, selectedIds) {
+  clearSmartGuides();
+  if (!shape) return;
+  const selIds = new Set(selectedIds || []);
+  const threshold = SMART_GUIDE_THRESHOLD;
+
+  // Collect edges of all other shapes (not selected, not in same group).
+  const edges = [];
+  for (const s of shapes) {
+    if (s.id === shape.id) continue;
+    if (selIds.has(s.id)) continue;
+    // Skip shapes in the same group as the dragged shape.
+    if (shape.group && s.group === shape.group) continue;
+    edges.push({
+      id: s.id,
+      left: s.x, right: s.x + s.width,
+      top: s.y, bottom: s.y + s.height,
+    });
+  }
+
+  const sx = shape.x;
+  const sy = shape.y;
+  const sx2 = shape.x + shape.width;
+  const sy2 = shape.y + shape.height;
+
+  // Vertical guides: align left/right edges.
+  for (const e of edges) {
+    if (Math.abs(sx - e.left) <= threshold) {
+      const g = document.createElement("div");
+      g.className = "smart-guide v";
+      addSmartGuide(g, e.left, 0, 1, 9999, true);
+    }
+    if (Math.abs(sx - e.right) <= threshold) {
+      const g = document.createElement("div");
+      g.className = "smart-guide v";
+      addSmartGuide(g, e.right, 0, 1, 9999, true);
+    }
+    if (Math.abs(sx2 - e.left) <= threshold) {
+      const g = document.createElement("div");
+      g.className = "smart-guide v";
+      addSmartGuide(g, e.left, 0, 1, 9999, true);
+    }
+    if (Math.abs(sx2 - e.right) <= threshold) {
+      const g = document.createElement("div");
+      g.className = "smart-guide v";
+      addSmartGuide(g, e.right, 0, 1, 9999, true);
+    }
+  }
+  // Horizontal guides: align top/bottom edges.
+  for (const e of edges) {
+    if (Math.abs(sy - e.top) <= threshold) {
+      const g = document.createElement("div");
+      g.className = "smart-guide h";
+      addSmartGuide(g, 0, e.top, 9999, 1, false);
+    }
+    if (Math.abs(sy - e.bottom) <= threshold) {
+      const g = document.createElement("div");
+      g.className = "smart-guide h";
+      addSmartGuide(g, 0, e.bottom, 9999, 1, false);
+    }
+    if (Math.abs(sy2 - e.top) <= threshold) {
+      const g = document.createElement("div");
+      g.className = "smart-guide h";
+      addSmartGuide(g, 0, e.top, 9999, 1, false);
+    }
+    if (Math.abs(sy2 - e.bottom) <= threshold) {
+      const g = document.createElement("div");
+      g.className = "smart-guide h";
+      addSmartGuide(g, 0, e.bottom, 9999, 1, false);
+    }
+  }
+}
+
 function onPointerDown(event) {
   if (event.button === 1) {
     // Middle mouse button: pan.
@@ -1437,12 +2053,11 @@ function onPointerDown(event) {
   // Clicked empty canvas.
   if (!shapeEl && !frameEl) {
     if (currentTool === "select") {
-      if (selectedIds.size > 0) clearSelection();
+      // Start a marquee drag on empty canvas.
+      startMarquee(event);
     } else {
-      // Create tools: add an item where the canvas was clicked.
-      const point = toLogical(event.clientX, event.clientY);
-      if (currentTool === "frame") addFrameAt(Math.round(point.x), Math.round(point.y));
-      else addItem(currentTool);
+      // Start a drag-to-draw for drawing tools.
+      startDraw(event);
     }
     return;
   }
@@ -1453,13 +2068,7 @@ function onPointerDown(event) {
   if (!shape) return;
 
   event.preventDefault();
-  if (currentTool !== "select") {
-    // Create tools: clicking an item selects it and switches back to Select.
-    selectShape(id);
-    setTool("select");
-    return;
-  }
-
+  // Clicking an item always selects it and starts dragging, regardless of tool.
   if (event.shiftKey) toggleSelect(id);
   else selectShape(id);
   if (shape.locked) return; // Selected, but it can not move.
@@ -1492,6 +2101,50 @@ function startPan(event) {
   event.preventDefault();
 }
 
+function startMarquee(event) {
+  const point = toLogical(event.clientX, event.clientY);
+  const el = $("marquee");
+  el.style.display = "block";
+  el.style.left = `${point.x}px`;
+  el.style.top = `${point.y}px`;
+  el.style.width = "0px";
+  el.style.height = "0px";
+  marquee = {
+    startX: point.x,
+    startY: point.y,
+    el,
+  };
+  document.body.classList.add("dragging");
+  event.preventDefault();
+}
+
+function startDraw(event) {
+  const point = toLogical(event.clientX, event.clientY);
+  const el = $("marquee");
+  el.style.display = "block";
+  el.style.left = `${point.x}px`;
+  el.style.top = `${point.y}px`;
+  el.style.width = "0px";
+  el.style.height = "0px";
+  el.style.border = "1px dashed var(--accent)";
+  el.style.background = "rgba(10, 132, 255, 0.08)";
+  marquee = {
+    startX: point.x,
+    startY: point.y,
+    el,
+    tool: currentTool,
+  };
+  drag = {
+    mode: "draw",
+    startX: event.clientX,
+    startY: event.clientY,
+    tool: currentTool,
+    moved: false,
+  };
+  document.body.classList.add("dragging");
+  event.preventDefault();
+}
+
 function onPointerMove(event) {
   if (!drag) return;
 
@@ -1510,10 +2163,29 @@ function onPointerMove(event) {
     return;
   }
 
+  if (drag.mode === "marquee" || drag.mode === "draw") {
+    const point = toLogical(event.clientX, event.clientY);
+    const start = toLogical(drag.startX, drag.startY);
+    const x = Math.min(start.x, point.x);
+    const y = Math.min(start.y, point.y);
+    const w = Math.abs(point.x - start.x);
+    const h = Math.abs(point.y - start.y);
+    marquee.el.style.left = `${x}px`;
+    marquee.el.style.top = `${y}px`;
+    marquee.el.style.width = `${w}px`;
+    marquee.el.style.height = `${h}px`;
+    if (drag.mode === "marquee") updateSmartGuides(null);
+    return;
+  }
+
   if (drag.mode === "resize") {
     const shape = findShape(drag.id);
     if (!shape) return;
-    const snap = event.altKey ? 1 : GRID;
+    // Snap to grid if the grid is on (Alt disables snap).
+    let snap = event.altKey ? 1 : GRID;
+    if (shape.grid_enabled && shape.grid_type === "pixel") {
+      snap = Math.max(1, shape.grid_pixel_size);
+    }
     const sx = Math.round(logicalDx / snap) * snap;
     const sy = Math.round(logicalDy / snap) * snap;
     const geom = resizeGeometry(shape, drag, sx, sy, event.shiftKey);
@@ -1525,17 +2197,38 @@ function onPointerMove(event) {
   }
 
   // Move: every selected shape moves by the same delta, clamped individually.
+  const primary = findShape(drag.ids[0]);
   for (const id of drag.ids) {
     const shape = findShape(id);
     if (!shape) continue;
     const origin = drag.origins[id];
-    const snap = event.altKey ? 1 : GRID;
+    // Snap to grid if the grid is on (Alt disables snap).
+    let snap = event.altKey ? 1 : GRID;
+    if (shape.grid_enabled && shape.grid_type === "pixel") {
+      snap = Math.max(1, shape.grid_pixel_size);
+    }
     const sx = Math.round(logicalDx / snap) * snap;
     const sy = Math.round(logicalDy / snap) * snap;
     const position = clampPosition(shape, origin.x + sx, origin.y + sy);
     shape.x = drag.x[id] = position.x;
     shape.y = drag.y[id] = position.y;
     updateGeometryElement(shape);
+  }
+  // Show size/position tooltip while dragging.
+  if (primary) {
+    const w = primary.width;
+    const h = primary.height;
+    const tip = $("sizeTooltip");
+    tip.textContent = `${w} × ${h}`;
+    tip.classList.remove("hidden");
+    tip.style.left = `${event.clientX}px`;
+    tip.style.top = `${event.clientY}px`;
+    if (sizeTooltipTimer) clearTimeout(sizeTooltipTimer);
+    sizeTooltipTimer = setTimeout(() => { tip.classList.add("hidden"); }, 1500);
+    // Show smart guides when a selected edge nears another item's edge.
+    updateSmartGuides(primary, drag.ids);
+  } else {
+    updateSmartGuides(null);
   }
 }
 
@@ -1546,7 +2239,102 @@ async function onPointerUp() {
   drag = null;
   document.body.classList.remove("dragging");
   $("sizeTooltip").classList.add("hidden");
+  clearSmartGuides();
   if (sizeTooltipTimer) { clearTimeout(sizeTooltipTimer); sizeTooltipTimer = null; }
+
+  // Marquee selection: select all shapes whose box intersects the marquee box.
+  if (finished.mode === "marquee") {
+    const m = $("marquee");
+    m.style.display = "none";
+    marquee = null;
+    if (!finished.moved) return;
+    const mx = parseFloat(m.style.left) || 0;
+    const my = parseFloat(m.style.top) || 0;
+    const mw = parseFloat(m.style.width) || 0;
+    const mh = parseFloat(m.style.height) || 0;
+    const mx2 = mx + mw;
+    const my2 = my + mh;
+    const found = [];
+    for (const shape of shapes) {
+      if (shape.type !== "frame") continue; // marquee selects frames and their direct children
+      const sx = shape.x, sy = shape.y, sx2 = shape.x + shape.width, sy2 = shape.y + shape.height;
+      if (sx < mx2 && sx2 > mx && sy < my2 && sy2 > my) {
+        found.push(shape.id);
+        // Also select direct children of this frame.
+        for (const child of childrenOf(shape.id)) {
+          found.push(child.id);
+        }
+      }
+    }
+    if (found.length > 0) {
+      selectIds(found);
+    }
+    return;
+  }
+
+  // Draw drag: create the item with the dragged size.
+  if (finished.mode === "draw") {
+    const m = $("marquee");
+    m.style.display = "none";
+    marquee = null;
+    if (!finished.moved) {
+      // Single click without dragging: create a default-size item.
+      const point = toLogical(finished.startX, finished.startY);
+      const tool = finished.tool;
+      if (tool === "frame") addFrameAt(Math.round(point.x), Math.round(point.y));
+      else addItem(tool);
+      return;
+    }
+    const mx = parseFloat(m.style.left) || 0;
+    const my = parseFloat(m.style.top) || 0;
+    const mw = Math.max(MIN_SHAPE, parseFloat(m.style.width) || 0);
+    const mh = Math.max(MIN_SHAPE, parseFloat(m.style.height) || 0);
+    const x = Math.round(mx);
+    const y = Math.round(my);
+    const tool = finished.tool;
+
+  async function createDrawnItem() {
+    if (tool === "frame") {
+      await api("/api/shapes", {
+        method: "POST",
+        body: JSON.stringify({ type: "frame", parent: null, x, y, width: mw, height: mh }),
+      }).then((created) => {
+        selectIds([created.id]);
+        return loadFromServer(`${created.name} added.`);
+      }).catch((error) => {
+        setStatus(error.message, true);
+      });
+    } else {
+      // Rect, circle, text: create inside the target frame.
+      const frame = targetFrame();
+      if (!frame) {
+        setStatus("Add a frame first, then add a shape inside it.", true);
+        return;
+      }
+      // Clamp to frame bounds.
+      const clampedX = Math.max(0, Math.min(x, frame.width - mw));
+      const clampedY = Math.max(0, Math.min(y, frame.height - mh));
+      const clampedW = Math.min(mw, frame.width - clampedX);
+      const clampedH = Math.min(mh, frame.height - clampedY);
+      if (clampedW < MIN_SHAPE || clampedH < MIN_SHAPE) return;
+      await api("/api/shapes", {
+        method: "POST",
+        body: JSON.stringify({ type: tool, parent: frame.id, x: clampedX, y: clampedY, width: clampedW, height: clampedH }),
+      }).then((created) => {
+        selectIds([created.id]);
+        return loadFromServer(`${created.name} added to ${frame.name}.`);
+      }).catch((error) => {
+        setStatus(error.message, true);
+      });
+    }
+    // Switch back to Select tool and select the new item.
+    setTool("select");
+  }
+
+  createDrawnItem();
+  return;
+  }
+
   if (!finished.moved) return;
 
   if (finished.mode === "pan") return;
@@ -1584,6 +2372,11 @@ function onPointerCancel() {
   drag = null;
   document.body.classList.remove("dragging");
   $("sizeTooltip").classList.add("hidden");
+  clearSmartGuides();
+  if (marquee) {
+    marquee.el.style.display = "none";
+    marquee = null;
+  }
   loadFromServer(null).catch(() => {});
 }
 
@@ -1782,12 +2575,25 @@ function setTool(tool) {
 function bindEvents() {
   presetSelect.addEventListener("change", () => {
     customSize.classList.toggle("hidden", presetSelect.value !== "custom");
+    if (presetSelect.value !== "custom") {
+      applyPresetToSelected(presetSelect.value);
+    }
   });
 
-  $("addFrameBtn").addEventListener("click", addFrame);
-  $("addRectBtn").addEventListener("click", () => addItem("rect"));
-  $("addCircleBtn").addEventListener("click", () => addItem("circle"));
-  $("addTextBtn").addEventListener("click", () => addItem("text"));
+  // Layer search filter.
+  layerSearch.addEventListener("input", (event) => {
+    layerSearchFilter = event.target.value;
+    renderLayers();
+  });
+
+  // Editable file name.
+  fileNameInput.addEventListener("change", (event) => {
+    fileName = event.target.value.trim() || "Untitled";
+    fileNameInput.value = fileName;
+    document.title = `${fileName} - Mobile UI Editor`;
+    setStatus(`File: ${fileName}.`);
+  });
+
   $("saveBtn").addEventListener("click", saveDesign);
   $("loadBtn").addEventListener("click", openLoadDialog);
   loadFile.addEventListener("change", loadDesignFile);
@@ -1795,6 +2601,43 @@ function bindEvents() {
   $("exportAllBtn").addEventListener("click", exportAllFrames);
   $("importBtn").addEventListener("click", openImportDialog);
   importFile.addEventListener("change", importImageFile);
+
+  // Share button: copy current design JSON to clipboard.
+  $("shareBtn").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(shapes, null, 2));
+      setStatus("Design copied to clipboard.");
+    } catch (error) {
+      setStatus("Copy failed.", true);
+    }
+  });
+
+  // "+ Page" button: add a new frame (page).
+  $("pageAddBtn").addEventListener("click", addFrame);
+
+  // + Fill button: toggle a fill color on the selected shape.
+  $("addFillBtn").addEventListener("click", () => {
+    const shape = currentShape();
+    if (!shape) return;
+    savePatch({ color: shape.color || "#0a84ff" });
+    setStatus("Fill applied.");
+  });
+
+  // + Stroke button: add a stroke to the selected shape.
+  $("addStrokeBtn").addEventListener("click", () => {
+    const shape = currentShape();
+    if (!shape) return;
+    savePatch({ stroke_width: 2, stroke_color: "#000000" });
+    setStatus("Stroke added.");
+  });
+
+  // + Effect button: add a drop shadow to the selected shape.
+  $("addEffectBtn").addEventListener("click", () => {
+    const shape = currentShape();
+    if (!shape) return;
+    savePatch({ shadow: true, shadow_blur: 8 });
+    setStatus("Effect added.");
+  });
 
   $("frontBtn").addEventListener("click", () => changeLayer("front"));
   $("backBtn").addEventListener("click", () => changeLayer("back"));
@@ -1875,8 +2718,22 @@ function bindEvents() {
   $("propColorWheel").addEventListener("change", (event) => {
     const shape = currentShape();
     if (!shape) return;
-    addRecentColor(shape.color);
-    savePatch({ color: event.target.value });
+    const hex = event.target.value.toUpperCase();
+    if (shape.color_var) {
+      // Update the variable, affecting all shapes using it.
+      api("/api/color-variables/" + shape.color_var, {
+        method: "PUT",
+        body: JSON.stringify({ value: hex }),
+      }).then(() => {
+        loadColorVariables();
+        setStatus("Variable updated.");
+      }).catch((error) => {
+        setStatus(error.message, true);
+      });
+    } else {
+      addRecentColor(hex);
+      savePatch({ color: hex });
+    }
   });
 
   // Hex text box: check the text, then save.
@@ -1891,11 +2748,198 @@ function bindEvents() {
     }
 
     $("colorError").classList.add("hidden");
-    shape.color = hex;
-    $("propColorWheel").value = hex.toLowerCase();
-    addRecentColor(hex);
+    if (shape.color_var) {
+      api("/api/color-variables/" + shape.color_var, {
+        method: "PUT",
+        body: JSON.stringify({ value: hex }),
+      }).then(() => {
+        loadColorVariables();
+        setStatus("Variable updated.");
+      }).catch((error) => {
+        setStatus(error.message, true);
+      });
+    } else {
+      shape.color = hex;
+      $("propColorWheel").value = hex.toLowerCase();
+      $("propColorSwatch").value = hex.toLowerCase();
+      addRecentColor(hex);
+      previewSelected();
+      savePatch({ color: hex });
+    }
+  });
+
+  // Color variable dropdown: apply selected variable's color to the shape.
+  propColorVar.addEventListener("change", (event) => {
+    const shape = currentShape();
+    if (!shape) return;
+    const varId = event.target.value ? Number(event.target.value) : null;
+    const patch = { color_var: varId };
+    if (varId) {
+      const v = colorVariables.find((v) => v.id === varId);
+      if (v) patch.color = v.value;
+    }
+    savePatch(patch);
+  });
+
+  // Manage variables button: add a new color variable.
+  manageVarsBtn.addEventListener("click", () => {
+    const name = prompt("New variable name:");
+    if (!name) return;
+    const value = prompt("Hex color (e.g. #0a84ff):", "#0a84ff");
+    if (!value) return;
+    const hex = normalizeHex(value);
+    if (!hex) {
+      setStatus("Invalid hex color.", true);
+      return;
+    }
+    api("/api/color-variables", {
+      method: "POST",
+      body: JSON.stringify({ name, value: hex }),
+    }).then((var_) => {
+      colorVariables.push(var_);
+      renderVariableSelect();
+      setStatus(`Variable "${var_.name}" added.`);
+    }).catch((error) => {
+      setStatus(error.message, true);
+    });
+  });
+
+  // Color swatch mirrors the main color wheel.
+  $("propColorSwatch").addEventListener("input", (event) => {
+    const shape = currentShape();
+    if (!shape) return;
+    shape.color = event.target.value.toUpperCase();
+    $("propColorWheel").value = shape.color;
+    $("propColorHex").value = shape.color;
+    $("colorError").classList.add("hidden");
     previewSelected();
-    savePatch({ color: hex });
+  });
+  $("propColorSwatch").addEventListener("change", (event) => {
+    const shape = currentShape();
+    if (!shape) return;
+    addRecentColor(shape.color);
+    savePatch({ color: event.target.value });
+  });
+
+  // Stroke color wheel / hex.
+  $("propStrokeColorWheel").addEventListener("input", (event) => {
+    const shape = currentShape();
+    if (!shape) return;
+    shape.stroke_color = event.target.value.toUpperCase();
+    $("propStrokeColorHex").value = shape.stroke_color;
+    $("strokeError").classList.add("hidden");
+    previewSelected();
+  });
+  $("propStrokeColorWheel").addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ stroke_color: event.target.value });
+  });
+  $("propStrokeColorHex").addEventListener("change", (event) => {
+    const shape = currentShape();
+    if (!shape) return;
+    const hex = normalizeHex(event.target.value);
+    if (!hex) {
+      $("strokeError").classList.remove("hidden");
+      return;
+    }
+    $("strokeError").classList.add("hidden");
+    shape.stroke_color = hex;
+    $("propStrokeColorWheel").value = hex.toLowerCase();
+    previewSelected();
+    savePatch({ stroke_color: hex });
+  });
+
+  // Stroke width.
+  $("propStrokeWidth").addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ stroke_width: Number(event.target.value) });
+  });
+
+  // Shadow toggle.
+  $("propShadow").addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ shadow: event.target.checked });
+  });
+
+  // Shadow blur.
+  $("propShadowBlur").addEventListener("input", (event) => {
+    const shape = currentShape();
+    if (!shape) return;
+    shape.shadow_blur = Number(event.target.value);
+    $("shadowBlurValue").textContent = shape.shadow_blur;
+    previewSelected();
+  });
+  $("propShadowBlur").addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ shadow_blur: Number(event.target.value) });
+  });
+
+  // Lock aspect ratio toggle.
+  let aspectLocked = false;
+  $("propLockAspect").addEventListener("click", () => {
+    aspectLocked = !aspectLocked;
+    $("propLockAspect").classList.toggle("active", aspectLocked);
+  });
+
+  // Grid type: show/hide type-specific inputs.
+  $("propGridType").addEventListener("change", (event) => {
+    const type = event.target.value;
+    const colsRow = $("gridColumnsRow");
+    const rowsRow = $("gridRowsRow");
+    const pixelRow = $("gridPixelRow");
+    if (colsRow) colsRow.style.display = type === "columns" ? "" : "none";
+    if (rowsRow) rowsRow.style.display = type === "rows" ? "" : "none";
+    if (pixelRow) pixelRow.style.display = type === "pixel" ? "" : "none";
+    if (!currentShape()) return;
+    savePatch({ grid_type: type });
+  });
+
+  // Grid numeric inputs.
+  const gridNumberFields = [
+    ["propGridColumns", "grid_columns"],
+    ["propGridGutter", "grid_gutter"],
+    ["propGridMargin", "grid_margin"],
+    ["propGridRows", "grid_rows"],
+  ];
+  gridNumberFields.forEach(([id, field]) => {
+    $(id).addEventListener("change", (event) => {
+      if (!currentShape()) return;
+      savePatch({ [field]: Number(event.target.value) });
+    });
+  });
+
+  // Grid pixel size.
+  $("propGridPixelSize").addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ grid_pixel_size: Number(event.target.value) });
+  });
+
+  // Constraint inputs.
+  $("propConstraintH").addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ constraint_h: event.target.value });
+  });
+  $("propConstraintV").addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ constraint_v: event.target.value });
+  });
+
+  // Min/max size limits.
+  const limitFields = [
+    ["propMinW", "min_w"], ["propMinH", "min_h"],
+    ["propMaxW", "max_w"], ["propMaxH", "max_h"],
+  ];
+  limitFields.forEach(([id, field]) => {
+    $(id).addEventListener("change", (event) => {
+      if (!currentShape()) return;
+      savePatch({ [field]: Number(event.target.value) });
+    });
+  });
+
+  // Include grid in export.
+  $("propIncludeGridExport").addEventListener("change", (event) => {
+    if (!currentShape()) return;
+    savePatch({ include_grid_export: event.target.checked });
   });
 
   // Text content: preview while typing, save when the box loses focus.
@@ -1946,15 +2990,56 @@ function bindEvents() {
     changeTextColorHex(event.target);
   });
 
+  // Change text color from hex input.
+  function changeTextColorHex(input) {
+  const shape = currentShape();
+  if (!shape) return;
+  const hex = normalizeHex(input.value);
+  if (!hex) {
+    $("textColorError").classList.remove("hidden");
+    return;
+  }
+  $("textColorError").classList.add("hidden");
+  shape.text_color = hex;
+  $("propTextColorWheel").value = hex.toLowerCase();
+  previewSelected();
+  savePatch({ text_color: hex });
+}
+
   // Bottom toolbar tools.
   document.querySelectorAll(".tool-btn").forEach((btn) => {
     btn.addEventListener("click", () => setTool(btn.dataset.tool));
   });
   $("zoomOutBtn").addEventListener("click", () => zoomTo(zoom / 1.25, window.innerWidth / 2, window.innerHeight / 2));
   $("zoomInBtn").addEventListener("click", () => zoomTo(zoom * 1.25, window.innerWidth / 2, window.innerHeight / 2));
+  $("zoomFitBtn").addEventListener("click", zoomFit);
 
   // Dev mode toggle.
   devToggle.addEventListener("change", (event) => setDevMode(event.target.checked));
+
+  // View toggle: show/hide rulers.
+  $("viewToggle").addEventListener("click", toggleRulers);
+
+  // Dark mode toggle.
+  darkModeToggle.addEventListener("change", toggleDarkMode);
+
+  // Grid toggle: enable/disable grid on the selected frame.
+  gridToggle.addEventListener("change", toggleGrid);
+
+  // Shortcut help panel.
+  $("closeHelp").addEventListener("click", () => toggleShortcutHelp());
+
+  // Layers context menu.
+  const ctxMenu = $("layerContextMenu");
+  ctxMenu.querySelectorAll(".ctx-item").forEach((btn) => {
+    btn.addEventListener("click", () => runLayerAction(btn.dataset.action));
+  });
+  // Close context menu when clicking elsewhere.
+  window.addEventListener("mousedown", (event) => {
+    if (!ctxMenu.classList.contains("hidden") && !ctxMenu.contains(event.target)) {
+      hideLayerContextMenu();
+    }
+  });
 
   // Code panel buttons.
   $("copyHtmlBtn").addEventListener("click", () => copyCode("html"));
@@ -2016,8 +3101,59 @@ function bindEvents() {
       if (event.key === "v" || event.key === "V") setTool("select");
       else if (event.key === "f" || event.key === "F") setTool("frame");
       else if (event.key === "r" || event.key === "R") setTool("rect");
-      else if (event.key === "c" || event.key === "C") setTool("circle");
+      else if (event.key === "o" || event.key === "O") setTool("circle");
       else if (event.key === "t" || event.key === "T") setTool("text");
+      if (event.shiftKey && event.key === "1") {
+        event.preventDefault();
+        zoomFit();
+      }
+    }
+
+    // Escape: deselect and return to Select tool.
+    if (event.key === "Escape") {
+      event.preventDefault();
+      clearSelection();
+      setTool("select");
+      return;
+    }
+
+    // Ctrl+G group, Ctrl+Shift+G ungroup.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+      if (event.key === "g" && !event.shiftKey) {
+        event.preventDefault();
+        if (selectedIds.size >= 2) {
+          groupSelected();
+        }
+        return;
+      }
+      if (event.key === "g" && event.shiftKey) {
+        event.preventDefault();
+        if (selectedId) {
+          ungroupSelected();
+        }
+        return;
+      }
+    }
+
+    // Ctrl+Shift+E export all frames, Ctrl+Shift+4 export selection.
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey) {
+      if (event.key === "e") {
+        event.preventDefault();
+        exportAllFrames();
+        return;
+      }
+      if (event.key === "4") {
+        event.preventDefault();
+        exportFrame();
+        return;
+      }
+    }
+
+    // ? opens shortcut help.
+    if (event.key === "?") {
+      event.preventDefault();
+      toggleShortcutHelp();
+      return;
     }
   });
   window.addEventListener("keyup", (event) => {
@@ -2027,6 +3163,19 @@ function bindEvents() {
 
 // Start the app.
 bindEvents();
+
+// Restore dark mode from localStorage.
+try {
+  const saved = localStorage.getItem("mobile-ui-dark-mode");
+  if (saved === "1") {
+    darkMode = true;
+    darkModeToggle.checked = true;
+    document.body.classList.add("dark-mode");
+  }
+} catch {
+  // Ignore errors.
+}
+
 loadFromServer("Ready. Add a frame to start.").catch((error) => {
   setStatus(error.message, true);
 });

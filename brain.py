@@ -22,6 +22,18 @@ DEFAULT_RECT_COLOR = "#6C63FF"    # Default color for new shapes.
 MAX_HISTORY = 50                  # Undo steps to remember.
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
+# Frame presets for the size dropdown.
+# Keys are stable ids; values have label, width, height, and group.
+# Keep this in sync with the same constant in static/script.js.
+FRAME_PRESETS = {
+    "iphone14":   {"label": "iPhone 14 / 15", "width": 390,  "height": 844,  "group": "iPhone"},
+    "iphone14p":  {"label": "iPhone 14 Pro Max", "width": 430, "height": 932, "group": "iPhone"},
+    "iphonese":   {"label": "iPhone SE", "width": 375,  "height": 667,  "group": "iPhone"},
+    "pixel7":     {"label": "Pixel 7", "width": 412,  "height": 915,  "group": "Android"},
+    "galaxys23":  {"label": "Samsung Galaxy S23", "width": 360, "height": 780, "group": "Android"},
+    "ipad":       {"label": "Tablet (iPad)", "width": 768, "height": 1024, "group": "Tablet"},
+}
+
 
 def _clamp(value, low, high):
     """Keep a number between low and high."""
@@ -80,6 +92,10 @@ class Brain:
     def __init__(self):
         self.shapes = []
         self._next_id = 1
+        self._next_var_id = 1
+        # Color variables: list of {id, name, value}. Shapes can reference
+        # a variable instead of storing a direct hex color.
+        self.color_variables = []
         # Undo / redo stacks. Each entry is (shapes_copy, next_id) of a past state.
         self._history = []      # Past states, most recent last.
         self._redo_stack = []   # Undone states, most recent last.
@@ -289,6 +305,37 @@ class Brain:
             "font_weight": data.get("font_weight", "normal") if data.get("font_weight") in ("normal", "bold") else "normal",
             "clip": _to_bool(data.get("clip", True), "clip"),
             "css": str(data.get("css", ""))[:2000],
+            "group": None,  # Group id when shapes are grouped, else None.
+            # Stroke and shadow (Figma-style appearance).
+            "stroke_color": _to_color(data.get("stroke_color", "#000000")),
+            "stroke_width": _clamp(_to_int(data.get("stroke_width", 0), "stroke_width"), 0, 50),
+            "shadow": _to_bool(data.get("shadow", False), "shadow"),
+            "shadow_blur": _clamp(_to_int(data.get("shadow_blur", 4), "shadow_blur"), 0, 50),
+            # Layout grid settings (stored on frames only).
+            "grid_enabled": _to_bool(data.get("grid_enabled", False), "grid_enabled"),
+            "grid_type": data.get("grid_type", "columns") if data.get("grid_type") in ("columns", "rows", "pixel") else "columns",
+            "grid_columns": _clamp(_to_int(data.get("grid_columns", 4), "grid_columns"), 1, 100),
+            "grid_gutter": _clamp(_to_int(data.get("grid_gutter", 20), "grid_gutter"), 0, 200),
+            "grid_margin": _clamp(_to_int(data.get("grid_margin", 20), "grid_margin"), 0, 200),
+            "grid_rows": _clamp(_to_int(data.get("grid_rows", 4), "grid_rows"), 1, 100),
+            "grid_pixel_size": _clamp(_to_int(data.get("grid_pixel_size", 4), "grid_pixel_size"), 1, 50),
+            "include_grid_export": _to_bool(data.get("include_grid_export", False), "include_grid_export"),
+            # Constraints: how a child moves/resizes when its parent frame changes size.
+            "constraint_h": data.get("constraint_h", "left") if data.get("constraint_h") in ("left", "center", "right", "scale") else "left",
+            "constraint_v": data.get("constraint_v", "top") if data.get("constraint_v") in ("top", "center", "bottom", "scale") else "top",
+            # Min/max size limits (10px default min).
+            "min_w": _clamp(_to_int(data.get("min_w", MIN_RECT_SIZE), "min_w"), MIN_RECT_SIZE, MAX_FRAME_SIZE),
+            "min_h": _clamp(_to_int(data.get("min_h", MIN_RECT_SIZE), "min_h"), MIN_RECT_SIZE, MAX_FRAME_SIZE),
+            "max_w": _clamp(_to_int(data.get("max_w", MAX_FRAME_SIZE), "max_w"), MIN_RECT_SIZE, MAX_FRAME_SIZE),
+            "max_h": _clamp(_to_int(data.get("max_h", MAX_FRAME_SIZE), "max_h"), MIN_RECT_SIZE, MAX_FRAME_SIZE),
+            # Color variable reference: if set, this shape uses the variable's
+            # color instead of its own "color" field.
+            "color_var": data.get("color_var", None),
+            # Group A: Position and Transform
+            "flip_h": _to_bool(data.get("flip_h", False), "flip_h"),
+            "flip_v": _to_bool(data.get("flip_v", False), "flip_v"),
+            "parent_align_h": data.get("parent_align_h", "left") if data.get("parent_align_h") in ("left", "center", "right") else "left",
+            "parent_align_v": data.get("parent_align_v", "top") if data.get("parent_align_v") in ("top", "center", "bottom") else "top",
         }
 
         # Remember the state before this change, so the user can undo it.
@@ -320,6 +367,8 @@ class Brain:
             updated["name"] = _to_name(changes["name"], updated["name"])
         if "color" in changes:
             updated["color"] = _to_color(changes["color"])
+        if "color_var" in changes:
+            updated["color_var"] = changes["color_var"]
         if "radius" in changes:
             updated["radius"] = _clamp(_to_int(changes["radius"], "radius"), 0, 100)
         if "opacity" in changes:
@@ -348,6 +397,57 @@ class Brain:
             updated["clip"] = _to_bool(changes["clip"], "clip")
         if "css" in changes:
             updated["css"] = str(changes["css"])[:2000]
+        if "stroke_color" in changes:
+            updated["stroke_color"] = _to_color(changes["stroke_color"])
+        if "stroke_width" in changes:
+            updated["stroke_width"] = _clamp(_to_int(changes["stroke_width"], "stroke_width"), 0, 50)
+        if "shadow" in changes:
+            updated["shadow"] = _to_bool(changes["shadow"], "shadow")
+        if "shadow_blur" in changes:
+            updated["shadow_blur"] = _clamp(_to_int(changes["shadow_blur"], "shadow_blur"), 0, 50)
+        # Grid fields (frames only).
+        if "grid_enabled" in changes:
+            updated["grid_enabled"] = _to_bool(changes["grid_enabled"], "grid_enabled")
+        if "grid_type" in changes:
+            value = changes["grid_type"]
+            updated["grid_type"] = value if value in ("columns", "rows", "pixel") else updated["grid_type"]
+        if "grid_columns" in changes:
+            updated["grid_columns"] = _clamp(_to_int(changes["grid_columns"], "grid_columns"), 1, 100)
+        if "grid_gutter" in changes:
+            updated["grid_gutter"] = _clamp(_to_int(changes["grid_gutter"], "grid_gutter"), 0, 200)
+        if "grid_margin" in changes:
+            updated["grid_margin"] = _clamp(_to_int(changes["grid_margin"], "grid_margin"), 0, 200)
+        if "grid_rows" in changes:
+            updated["grid_rows"] = _clamp(_to_int(changes["grid_rows"], "grid_rows"), 1, 100)
+        if "grid_pixel_size" in changes:
+            updated["grid_pixel_size"] = _clamp(_to_int(changes["grid_pixel_size"], "grid_pixel_size"), 1, 50)
+        if "include_grid_export" in changes:
+            updated["include_grid_export"] = _to_bool(changes["include_grid_export"], "include_grid_export")
+        if "constraint_h" in changes:
+            value = changes["constraint_h"]
+            updated["constraint_h"] = value if value in ("left", "center", "right", "scale") else updated["constraint_h"]
+        if "constraint_v" in changes:
+            value = changes["constraint_v"]
+            updated["constraint_v"] = value if value in ("top", "center", "bottom", "scale") else updated["constraint_v"]
+        if "min_w" in changes:
+            updated["min_w"] = _clamp(_to_int(changes["min_w"], "min_w"), MIN_RECT_SIZE, MAX_FRAME_SIZE)
+        if "min_h" in changes:
+            updated["min_h"] = _clamp(_to_int(changes["min_h"], "min_h"), MIN_RECT_SIZE, MAX_FRAME_SIZE)
+        if "max_w" in changes:
+            updated["max_w"] = _clamp(_to_int(changes["max_w"], "max_w"), MIN_RECT_SIZE, MAX_FRAME_SIZE)
+        if "max_h" in changes:
+            updated["max_h"] = _clamp(_to_int(changes["max_h"], "max_h"), MIN_RECT_SIZE, MAX_FRAME_SIZE)
+        # Group A: Position and Transform
+        if "flip_h" in changes:
+            updated["flip_h"] = _to_bool(changes["flip_h"], "flip_h")
+        if "flip_v" in changes:
+            updated["flip_v"] = _to_bool(changes["flip_v"], "flip_v")
+        if "parent_align_h" in changes:
+            value = changes["parent_align_h"]
+            updated["parent_align_h"] = value if value in ("left", "center", "right") else updated["parent_align_h"]
+        if "parent_align_v" in changes:
+            value = changes["parent_align_v"]
+            updated["parent_align_v"] = value if value in ("top", "center", "bottom") else updated["parent_align_v"]
         # Unknown fields are ignored.
 
         # A circle always keeps radius 50.
@@ -359,9 +459,11 @@ class Brain:
             if "width" in changes:
                 updated["width"] = _clamp(_to_int(changes["width"], "width"),
                                           MIN_FRAME_SIZE, MAX_FRAME_SIZE)
+                updated["width"] = _clamp(updated["width"], updated["min_w"], updated["max_w"])
             if "height" in changes:
                 updated["height"] = _clamp(_to_int(changes["height"], "height"),
                                            MIN_FRAME_SIZE, MAX_FRAME_SIZE)
+                updated["height"] = _clamp(updated["height"], updated["min_h"], updated["max_h"])
             if "x" in changes:
                 updated["x"] = max(0, _to_int(changes["x"], "x"))
             if "y" in changes:
@@ -377,6 +479,12 @@ class Brain:
                 updated["height"] = _clamp(_to_int(changes["height"], "height"),
                                            MIN_RECT_SIZE, frame["height"])
 
+            # Apply min/max size limits.
+            if "width" in changes:
+                updated["width"] = _clamp(updated["width"], updated["min_w"], updated["max_w"])
+            if "height" in changes:
+                updated["height"] = _clamp(updated["height"], updated["min_h"], updated["max_h"])
+
             # Keep the shape fully inside its frame.
             updated["x"] = _clamp(updated["x"], 0, frame["width"] - updated["width"])
             updated["y"] = _clamp(updated["y"], 0, frame["height"] - updated["height"])
@@ -388,6 +496,46 @@ class Brain:
                                       0, frame["height"] - updated["height"])
 
         self.shapes[index] = updated
+
+        # Apply constraints to children when the frame is resized.
+        if shape["type"] == "frame" and ("width" in changes or "height" in changes):
+            old_w = shape["width"]
+            old_h = shape["height"]
+            new_w = updated["width"]
+            new_h = updated["height"]
+            for child in self.shapes:
+                if child["parent"] != updated["id"]:
+                    continue
+                ch = copy.deepcopy(child)
+                # Horizontal constraint.
+                if ch["constraint_h"] == "right":
+                    ch["x"] = child["x"] + (new_w - old_w)
+                elif ch["constraint_h"] == "center":
+                    ch["x"] = child["x"] + (new_w - old_w) / 2
+                elif ch["constraint_h"] == "scale":
+                    scale_x = new_w / old_w if old_w > 0 else 1
+                    ch["x"] = child["x"] * scale_x
+                    ch["width"] = child["width"] * scale_x
+                # "left": x stays the same.
+                # Vertical constraint.
+                if ch["constraint_v"] == "bottom":
+                    ch["y"] = child["y"] + (new_h - old_h)
+                elif ch["constraint_v"] == "center":
+                    ch["y"] = child["y"] + (new_h - old_h) / 2
+                elif ch["constraint_v"] == "scale":
+                    scale_y = new_h / old_h if old_h > 0 else 1
+                    ch["y"] = child["y"] * scale_y
+                    ch["height"] = child["height"] * scale_y
+                # "top": y stays the same.
+                # Round and clamp inside the frame.
+                ch["x"] = max(0, min(round(ch["x"]), max(0, new_w - max(1, round(ch["width"])))))
+                ch["y"] = max(0, min(round(ch["y"]), max(0, new_h - max(1, round(ch["height"])))))
+                ch["width"] = max(MIN_RECT_SIZE, min(round(ch["width"]), new_w))
+                ch["height"] = max(MIN_RECT_SIZE, min(round(ch["height"]), new_h))
+                self.update_shape(child["id"], {
+                    "x": ch["x"], "y": ch["y"],
+                    "width": ch["width"], "height": ch["height"],
+                }, record=False)
 
         # If a frame gets smaller, keep its children inside it.
         if shape["type"] == "frame":
@@ -471,6 +619,96 @@ class Brain:
                 self.update_shape(shape["id"], changes, record=False)
         return self.list_shapes()
 
+    # ---------- Groups ----------
+
+    def group_shapes(self, shape_ids):
+        """Group selected shapes so they move as one. Needs at least 2 shapes."""
+        if not isinstance(shape_ids, list) or len(shape_ids) < 2:
+            raise ValueError("Select at least two shapes to group.")
+        for shape_id in shape_ids:
+            self.get_shape(shape_id)  # Raise KeyError if a shape is missing.
+        group_id = self._next_id
+        self._next_id += 1
+        self._push_history()
+        for shape_id in shape_ids:
+            shape = self._find(shape_id)
+            if shape:
+                shape["group"] = group_id
+        return self.list_shapes()
+
+    def ungroup_shape(self, shape_id):
+        """Remove the group from a shape. Ungroups every shape in that group."""
+        shape = self._find(shape_id)
+        if not shape:
+            raise KeyError("Shape not found.")
+        group_id = shape.get("group")
+        if not group_id:
+            return self.list_shapes()  # Already ungrouped.
+        self._push_history()
+        for s in self.shapes:
+            if s.get("group") == group_id:
+                s["group"] = None
+        return self.list_shapes()
+
+    # ---------- Color variables ----------
+
+    def list_color_variables(self):
+        """Return all color variables."""
+        return copy.deepcopy(self.color_variables)
+
+    def add_color_variable(self, name, value):
+        """Add a named color variable. Returns the new variable."""
+        var = {
+            "id": self._next_var_id,
+            "name": _to_name(name, f"Variable {self._next_var_id}"),
+            "value": _to_color(value),
+        }
+        self._next_var_id += 1
+        self.color_variables.append(var)
+        return copy.deepcopy(var)
+
+    def update_color_variable(self, var_id, changes):
+        """Update a color variable's name or value. Returns updated shapes that use it."""
+        var = None
+        for v in self.color_variables:
+            if v["id"] == var_id:
+                var = v
+                break
+        if var is None:
+            raise KeyError("Color variable not found.")
+
+        if "name" in changes:
+            var["name"] = _to_name(changes["name"], var["name"])
+        if "value" in changes:
+            var["value"] = _to_color(changes["value"])
+
+        return copy.deepcopy(var)
+
+    def delete_color_variable(self, var_id):
+        """Delete a color variable. Shapes referencing it fall back to their own color."""
+        var = None
+        for v in self.color_variables:
+            if v["id"] == var_id:
+                var = v
+                break
+        if var is None:
+            raise KeyError("Color variable not found.")
+        self.color_variables = [v for v in self.color_variables if v["id"] != var_id]
+        # Shapes referencing this variable keep color_var but the variable is gone;
+        # get_color_value() will fall back to the shape's own color field.
+        return copy.deepcopy(var)
+
+    def get_color_value(self, shape):
+        """Resolve the effective color for a shape.
+        If the shape references a color variable, return that variable's value.
+        Otherwise return the shape's own color field."""
+        var_id = shape.get("color_var")
+        if var_id:
+            for v in self.color_variables:
+                if v["id"] == var_id:
+                    return v["value"]
+        return shape.get("color", "#000000")
+
     # ---------- Delete ----------
 
     def delete_shape(self, shape_id):
@@ -495,7 +733,10 @@ class Brain:
 
     def load_shapes(self, data):
         """Replace all shapes with a saved design. Accept a list or {'shapes': [...]}."""
+        # Restore color variables (if present in saved data).
+        raw_vars = None
         if isinstance(data, dict):
+            raw_vars = data.get("color_variables")
             data = data.get("shapes")
         if not isinstance(data, list):
             raise ValueError("Design must contain a 'shapes' list.")
@@ -504,6 +745,18 @@ class Brain:
         frames = {}
         others = []
         seen_ids = set()
+
+        if isinstance(raw_vars, list):
+            self.color_variables = []
+            for raw_var in raw_vars:
+                if isinstance(raw_var, dict):
+                    var = {
+                        "id": _to_int(raw_var.get("id"), "id"),
+                        "name": _to_name(raw_var.get("name"), f"Variable {raw_var.get('id')}"),
+                        "value": _to_color(raw_var.get("value", "#000000")),
+                    }
+                    self.color_variables.append(var)
+                    self._next_var_id = max(self._next_var_id, var["id"] + 1)
 
         # Frames first, so shapes can check their parent frame.
         for raw in data:
@@ -544,6 +797,31 @@ class Brain:
                     "font_weight": raw.get("font_weight", "normal") if raw.get("font_weight") in ("normal", "bold") else "normal",
                     "clip": _to_bool(raw.get("clip", True), "clip"),
                     "css": str(raw.get("css", ""))[:2000],
+                    "group": raw.get("group", None),
+                    "stroke_color": _to_color(raw.get("stroke_color", "#000000")),
+                    "stroke_width": _clamp(_to_int(raw.get("stroke_width", 0), "stroke_width"), 0, 50),
+                    "shadow": _to_bool(raw.get("shadow", False), "shadow"),
+                    "shadow_blur": _clamp(_to_int(raw.get("shadow_blur", 4), "shadow_blur"), 0, 50),
+                    "grid_enabled": _to_bool(raw.get("grid_enabled", False), "grid_enabled"),
+                    "grid_type": raw.get("grid_type", "columns") if raw.get("grid_type") in ("columns", "rows", "pixel") else "columns",
+                    "grid_columns": _clamp(_to_int(raw.get("grid_columns", 4), "grid_columns"), 1, 100),
+                    "grid_gutter": _clamp(_to_int(raw.get("grid_gutter", 20), "grid_gutter"), 0, 200),
+                    "grid_margin": _clamp(_to_int(raw.get("grid_margin", 20), "grid_margin"), 0, 200),
+                    "grid_rows": _clamp(_to_int(raw.get("grid_rows", 4), "grid_rows"), 1, 100),
+                    "grid_pixel_size": _clamp(_to_int(raw.get("grid_pixel_size", 4), "grid_pixel_size"), 1, 50),
+                    "include_grid_export": _to_bool(raw.get("include_grid_export", False), "include_grid_export"),
+                    "constraint_h": raw.get("constraint_h", "left") if raw.get("constraint_h") in ("left", "center", "right", "scale") else "left",
+                    "constraint_v": raw.get("constraint_v", "top") if raw.get("constraint_v") in ("top", "center", "bottom", "scale") else "top",
+                    "min_w": _clamp(_to_int(raw.get("min_w", MIN_RECT_SIZE), "min_w"), MIN_RECT_SIZE, MAX_FRAME_SIZE),
+                    "min_h": _clamp(_to_int(raw.get("min_h", MIN_RECT_SIZE), "min_h"), MIN_RECT_SIZE, MAX_FRAME_SIZE),
+                    "max_w": _clamp(_to_int(raw.get("max_w", MAX_FRAME_SIZE), "max_w"), MIN_RECT_SIZE, MAX_FRAME_SIZE),
+                    "max_h": _clamp(_to_int(raw.get("max_h", MAX_FRAME_SIZE), "max_h"), MIN_RECT_SIZE, MAX_FRAME_SIZE),
+                    "color_var": raw.get("color_var", None),
+                    # Group A: Position and Transform
+                    "flip_h": _to_bool(raw.get("flip_h", False), "flip_h"),
+                    "flip_v": _to_bool(raw.get("flip_v", False), "flip_v"),
+                    "parent_align_h": raw.get("parent_align_h", "left") if raw.get("parent_align_h") in ("left", "center", "right") else "left",
+                    "parent_align_v": raw.get("parent_align_v", "top") if raw.get("parent_align_v") in ("top", "center", "bottom") else "top",
                 }
                 frames[shape_id] = frame
                 loaded.append(frame)
@@ -600,6 +878,31 @@ class Brain:
                 "font_weight": raw.get("font_weight", "normal") if raw.get("font_weight") in ("normal", "bold") else "normal",
                 "clip": _to_bool(raw.get("clip", True), "clip"),
                 "css": str(raw.get("css", ""))[:2000],
+                "group": raw.get("group", None),
+                "stroke_color": _to_color(raw.get("stroke_color", "#000000")),
+                "stroke_width": _clamp(_to_int(raw.get("stroke_width", 0), "stroke_width"), 0, 50),
+                "shadow": _to_bool(raw.get("shadow", False), "shadow"),
+                "shadow_blur": _clamp(_to_int(raw.get("shadow_blur", 4), "shadow_blur"), 0, 50),
+                "grid_enabled": _to_bool(raw.get("grid_enabled", False), "grid_enabled"),
+                "grid_type": raw.get("grid_type", "columns") if raw.get("grid_type") in ("columns", "rows", "pixel") else "columns",
+                "grid_columns": _clamp(_to_int(raw.get("grid_columns", 4), "grid_columns"), 1, 100),
+                "grid_gutter": _clamp(_to_int(raw.get("grid_gutter", 20), "grid_gutter"), 0, 200),
+                "grid_margin": _clamp(_to_int(raw.get("grid_margin", 20), "grid_margin"), 0, 200),
+                "grid_rows": _clamp(_to_int(raw.get("grid_rows", 4), "grid_rows"), 1, 100),
+                "grid_pixel_size": _clamp(_to_int(raw.get("grid_pixel_size", 4), "grid_pixel_size"), 1, 50),
+                "include_grid_export": _to_bool(raw.get("include_grid_export", False), "include_grid_export"),
+                "constraint_h": raw.get("constraint_h", "left") if raw.get("constraint_h") in ("left", "center", "right", "scale") else "left",
+                "constraint_v": raw.get("constraint_v", "top") if raw.get("constraint_v") in ("top", "center", "bottom", "scale") else "top",
+                "min_w": _clamp(_to_int(raw.get("min_w", MIN_RECT_SIZE), "min_w"), MIN_RECT_SIZE, MAX_FRAME_SIZE),
+                "min_h": _clamp(_to_int(raw.get("min_h", MIN_RECT_SIZE), "min_h"), MIN_RECT_SIZE, MAX_FRAME_SIZE),
+                "max_w": _clamp(_to_int(raw.get("max_w", MAX_FRAME_SIZE), "max_w"), MIN_RECT_SIZE, MAX_FRAME_SIZE),
+                "max_h": _clamp(_to_int(raw.get("max_h", MAX_FRAME_SIZE), "max_h"), MIN_RECT_SIZE, MAX_FRAME_SIZE),
+                "color_var": raw.get("color_var", None),
+                # Group A: Position and Transform
+                "flip_h": _to_bool(raw.get("flip_h", False), "flip_h"),
+                "flip_v": _to_bool(raw.get("flip_v", False), "flip_v"),
+                "parent_align_h": raw.get("parent_align_h", "left") if raw.get("parent_align_h") in ("left", "center", "right") else "left",
+                "parent_align_v": raw.get("parent_align_v", "top") if raw.get("parent_align_v") in ("top", "center", "bottom") else "top",
             })
 
         # Everything is valid. Replace the old design now.

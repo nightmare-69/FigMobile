@@ -242,6 +242,45 @@ def test_save_and_load():
     assert new_rect["id"] == 4  # Ids continue after the loaded ones.
 
 
+def test_group_and_ungroup():
+    """Grouping moves shapes together; ungrouping restores independence."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 390, "height": 844})
+    r1 = brain.add_shape({"type": "rect", "parent": frame["id"], "x": 10, "y": 10})
+    r2 = brain.add_shape({"type": "rect", "parent": frame["id"], "x": 100, "y": 100})
+
+    # Initially ungrouped.
+    assert r1["group"] is None
+    assert r2["group"] is None
+
+    # Group them together - both get the same group id.
+    grouped = brain.group_shapes([r1["id"], r2["id"]])
+    g1 = [s for s in grouped if s["id"] == r1["id"]][0]
+    g2 = [s for s in grouped if s["id"] == r2["id"]][0]
+    assert g1["group"] is not None
+    assert g1["group"] == g2["group"]
+
+    # Need at least 2 shapes to group.
+    try:
+        brain.group_shapes([r1["id"]])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Expected ValueError for grouping fewer than 2 shapes.")
+
+    # Ungroup restores independence.
+    brain.ungroup_shape(r1["id"])
+    ungrouped = brain.list_shapes()
+    u1 = [s for s in ungrouped if s["id"] == r1["id"]][0]
+    u2 = [s for s in ungrouped if s["id"] == r2["id"]][0]
+    assert u1["group"] is None
+    assert u2["group"] is None
+
+    # Ungrouping an already-ungrouped shape is a no-op.
+    result = brain.ungroup_shape(r1["id"])
+    assert result is not None
+
+
 def test_undo_and_redo():
     """Undo steps back through changes, redo steps forward again."""
     brain = Brain()
@@ -319,6 +358,276 @@ def ys_of(brain, ids):
     return [brain.get_shape(i)["y"] for i in ids]
 
 
+def test_constraint_resizing():
+    """Constraints reposition children when the parent frame is resized."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 400, "height": 800})
+    # Left constraint: x stays the same when frame grows.
+    left = brain.add_shape({"type": "rect", "parent": frame["id"],
+                            "x": 10, "y": 10, "width": 50, "height": 50,
+                            "constraint_h": "left", "constraint_v": "top"})
+    # Right constraint: right edge stays pinned.
+    right = brain.add_shape({"type": "rect", "parent": frame["id"],
+                             "x": 340, "y": 10, "width": 50, "height": 50,
+                             "constraint_h": "right", "constraint_v": "top"})
+    # Center constraint: stays centered.
+    center = brain.add_shape({"type": "rect", "parent": frame["id"],
+                              "x": 175, "y": 10, "width": 50, "height": 50,
+                              "constraint_h": "center", "constraint_v": "top"})
+    # Scale constraint: width scales proportionally.
+    scale = brain.add_shape({"type": "rect", "parent": frame["id"],
+                             "x": 50, "y": 10, "width": 100, "height": 50,
+                             "constraint_h": "scale", "constraint_v": "top"})
+
+    # Widen the frame from 400 to 800.
+    brain.update_shape(frame["id"], {"width": 800})
+
+    l = brain.get_shape(left["id"])
+    assert l["x"] == 10  # Left: x unchanged.
+
+    r = brain.get_shape(right["id"])
+    assert r["x"] == 340 + (800 - 400)  # Right: x + delta.
+
+    c = brain.get_shape(center["id"])
+    assert c["x"] == 175 + (800 - 400) / 2  # Center: x + delta/2.
+
+    s = brain.get_shape(scale["id"])
+    assert s["x"] == 50 * 2  # Scale: x * ratio.
+    assert s["width"] == 100 * 2  # Scale: width * ratio.
+
+
+def test_constraint_vertical():
+    """Vertical constraints reposition children when frame height changes."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 400, "height": 600})
+    top = brain.add_shape({"type": "rect", "parent": frame["id"],
+                           "x": 10, "y": 10, "width": 50, "height": 50,
+                           "constraint_h": "left", "constraint_v": "top"})
+    bottom = brain.add_shape({"type": "rect", "parent": frame["id"],
+                              "x": 10, "y": 540, "width": 50, "height": 50,
+                              "constraint_h": "left", "constraint_v": "bottom"})
+    center = brain.add_shape({"type": "rect", "parent": frame["id"],
+                              "x": 10, "y": 275, "width": 50, "height": 50,
+                              "constraint_h": "left", "constraint_v": "center"})
+
+    # Taller frame: 600 -> 1000.
+    brain.update_shape(frame["id"], {"height": 1000})
+
+    t = brain.get_shape(top["id"])
+    assert t["y"] == 10  # Top: y unchanged.
+
+    b = brain.get_shape(bottom["id"])
+    assert b["y"] == 540 + (1000 - 600)  # Bottom: y + delta.
+
+    c = brain.get_shape(center["id"])
+    assert c["y"] == 275 + (1000 - 600) / 2  # Center: y + delta/2.
+
+
+def test_color_variables():
+    """Color variables can be added, updated, deleted, and resolve shape colors."""
+    brain = Brain()
+
+    # Add a color variable
+    var = brain.add_color_variable("brand-primary", "#0a84ff")
+    assert var["id"] == 1
+    assert var["name"] == "brand-primary"
+    assert var["value"] == "#0A84FF"
+
+    # List variables
+    vars_list = brain.list_color_variables()
+    assert len(vars_list) == 1
+    assert vars_list[0]["id"] == 1
+
+    # Create a shape using the variable
+    frame = brain.add_shape({"type": "frame", "width": 390, "height": 844})
+    rect = brain.add_shape({"type": "rect", "parent": frame["id"],
+                            "color_var": var["id"], "color": "#000000"})
+
+    # get_color_value resolves to the variable's value
+    assert brain.get_color_value(rect) == "#0A84FF"
+
+    # Update the variable
+    updated = brain.update_color_variable(var["id"], {"value": "#ff0000"})
+    assert updated["value"] == "#FF0000"
+    assert brain.get_color_value(rect) == "#FF0000"
+
+    # Delete the variable
+    deleted = brain.delete_color_variable(var["id"])
+    assert deleted["id"] == 1
+    vars_list2 = brain.list_color_variables()
+    assert len(vars_list2) == 0
+
+    # Color variables survive save/load
+    brain2 = Brain()
+    v1 = brain2.add_color_variable("surface", "#ffffff")
+    v2 = brain2.add_color_variable("text", "#1d1d1f")
+    frame2 = brain2.add_shape({"type": "frame", "width": 390, "height": 844,
+                               "color_var": v1["id"]})
+    rect2 = brain2.add_shape({"type": "rect", "parent": frame2["id"],
+                              "color_var": v2["id"], "color": "#000000"})
+
+    saved = {"version": 1, "color_variables": brain2.list_color_variables(),
+             "shapes": brain2.list_shapes()}
+    restored = Brain()
+    restored.load_shapes(saved)
+
+    assert len(restored.list_color_variables()) == 2
+    restored_vars = restored.list_color_variables()
+    surface_var = [v for v in restored_vars if v["name"] == "surface"][0]
+    assert surface_var["value"] == "#FFFFFF"
+    text_var = [v for v in restored_vars if v["name"] == "text"][0]
+    assert text_var["value"] == "#1D1D1F"
+
+    # Restored shapes keep their color_var references
+    restored_rect = [s for s in restored.list_shapes() if s["type"] == "rect"][0]
+    assert restored_rect["color_var"] == text_var["id"]
+    assert restored.get_color_value(restored_rect) == "#1D1D1F"
+
+
+def test_dark_mode_surface_variable():
+    """Dark mode flips the surface color variable, updating frames using it."""
+    brain = Brain()
+    surface = brain.add_color_variable("surface", "#ffffff")
+    frame = brain.add_shape({"type": "frame", "width": 390, "height": 844,
+                             "color_var": surface["id"]})
+    assert brain.get_color_value(frame) == "#FFFFFF"
+
+    # Dark mode: flip surface to dark
+    updated = brain.update_color_variable(surface["id"], {"value": "#1a1a1a"})
+    assert updated["value"] == "#1A1A1A"
+    assert brain.get_color_value(frame) == "#1A1A1A"
+
+    # Light mode: flip back
+    updated = brain.update_color_variable(surface["id"], {"value": "#ffffff"})
+    assert updated["value"] == "#FFFFFF"
+    assert brain.get_color_value(frame) == "#FFFFFF"
+
+
+def test_min_max_limits():
+    """Min/max size limits clamp resizing on shapes and frames."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 400, "height": 800,
+                             "min_w": 200, "min_h": 200, "max_w": 600, "max_h": 1000})
+    rect = brain.add_shape({"type": "rect", "parent": frame["id"],
+                            "x": 10, "y": 10, "width": 100, "height": 100,
+                            "min_w": 50, "min_h": 50, "max_w": 200, "max_h": 200})
+
+    # Frame max width clamps at 600.
+    f = brain.update_shape(frame["id"], {"width": 900})
+    assert f["width"] == 600, f"Expected 600, got {f['width']}"
+
+    # Frame min width clamps at 200.
+    f = brain.update_shape(frame["id"], {"width": 100})
+    assert f["width"] == 200, f"Expected 200, got {f['width']}"
+
+    # Rect max width clamps at 200.
+    r = brain.update_shape(rect["id"], {"width": 500})
+    assert r["width"] == 200, f"Expected 200, got {r['width']}"
+
+    # Rect min width clamps at 50.
+    r = brain.update_shape(rect["id"], {"width": 10})
+    assert r["width"] == 50, f"Expected 50, got {r['width']}"
+
+    # Rect max height clamps at 200.
+    r = brain.update_shape(rect["id"], {"height": 500})
+    assert r["height"] == 200, f"Expected 200, got {r['height']}"
+
+    # Rect min height clamps at 50.
+    r = brain.update_shape(rect["id"], {"height": 10})
+    assert r["height"] == 50, f"Expected 50, got {r['height']}"
+
+
+def test_frame_presets():
+    """Frame presets contain the expected sizes for iPhone, Android, and Tablet."""
+    from brain import FRAME_PRESETS
+
+    # iPhone presets.
+    assert FRAME_PRESETS["iphone14"]["width"] == 390
+    assert FRAME_PRESETS["iphone14"]["height"] == 844
+    assert FRAME_PRESETS["iphone14"]["group"] == "iPhone"
+    assert FRAME_PRESETS["iphone14p"]["width"] == 430
+    assert FRAME_PRESETS["iphone14p"]["height"] == 932
+    assert FRAME_PRESETS["iphonese"]["width"] == 375
+    assert FRAME_PRESETS["iphonese"]["height"] == 667
+
+    # Android presets.
+    assert FRAME_PRESETS["pixel7"]["width"] == 412
+    assert FRAME_PRESETS["pixel7"]["height"] == 915
+    assert FRAME_PRESETS["pixel7"]["group"] == "Android"
+    assert FRAME_PRESETS["galaxys23"]["width"] == 360
+    assert FRAME_PRESETS["galaxys23"]["height"] == 780
+
+    # Tablet preset.
+    assert FRAME_PRESETS["ipad"]["width"] == 768
+    assert FRAME_PRESETS["ipad"]["height"] == 1024
+    assert FRAME_PRESETS["ipad"]["group"] == "Tablet"
+
+
+def test_grid_fields_saved_and_loaded():
+    """Grid settings are stored on shapes and survive save/load."""
+    brain = Brain()
+    frame = brain.add_shape({
+        "type": "frame",
+        "width": 390,
+        "height": 844,
+        "grid_enabled": True,
+        "grid_type": "columns",
+        "grid_columns": 6,
+        "grid_gutter": 16,
+        "grid_margin": 24,
+        "include_grid_export": True,
+    })
+
+    assert frame["grid_enabled"] is True
+    assert frame["grid_type"] == "columns"
+    assert frame["grid_columns"] == 6
+    assert frame["grid_gutter"] == 16
+    assert frame["grid_margin"] == 24
+    assert frame["include_grid_export"] is True
+
+    # Grid fields survive save/load.
+    saved = {"version": 1, "shapes": brain.list_shapes()}
+    restored = Brain()
+    restored.load_shapes(saved)
+    restored_frame = restored.get_shape(frame["id"])
+    assert restored_frame["grid_enabled"] is True
+    assert restored_frame["grid_type"] == "columns"
+    assert restored_frame["grid_columns"] == 6
+    assert restored_frame["grid_gutter"] == 16
+    assert restored_frame["grid_margin"] == 24
+    assert restored_frame["include_grid_export"] is True
+
+    # Grid can be updated.
+    updated = brain.update_shape(frame["id"], {
+        "grid_enabled": False,
+        "grid_type": "pixel",
+        "grid_pixel_size": 8,
+    })
+    assert updated["grid_enabled"] is False
+    assert updated["grid_type"] == "pixel"
+    assert updated["grid_pixel_size"] == 8
+
+
+def test_grid_pixel_snap():
+    """A 4px grid pixel size snaps values to multiples of 4."""
+    # Simulate the snap-to-grid logic used by the frontend.
+    # Uses round-half-up (not Python's banker's rounding).
+    grid_pixel_size = 4
+
+    def snap(value):
+        return int(value / grid_pixel_size + 0.5) * grid_pixel_size
+
+    assert snap(0) == 0
+    assert snap(1) == 0
+    assert snap(2) == 4
+    assert snap(3) == 4
+    assert snap(4) == 4
+    assert snap(5) == 4
+    assert snap(6) == 8
+    assert snap(100) == 100
+    assert snap(103) == 104
+
+
 def test_align():
     """Align lines selected shapes up inside their frame."""
     brain = Brain()
@@ -372,6 +681,15 @@ if __name__ == "__main__":
         test_undo_and_redo,
         test_duplicate,
         test_align,
+        test_group_and_ungroup,
+        test_frame_presets,
+        test_grid_fields_saved_and_loaded,
+        test_grid_pixel_snap,
+        test_constraint_resizing,
+        test_constraint_vertical,
+        test_color_variables,
+        test_dark_mode_surface_variable,
+        test_min_max_limits,
     ]
     for test in tests:
         test()
