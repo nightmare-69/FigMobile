@@ -242,6 +242,120 @@ def test_save_and_load():
     assert new_rect["id"] == 4  # Ids continue after the loaded ones.
 
 
+def test_undo_and_redo():
+    """Undo steps back through changes, redo steps forward again."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame"})
+    rect = brain.add_shape({"type": "rect", "parent": frame["id"], "x": 10})
+
+    # Undo the last add: the rectangle is gone.
+    brain.undo()
+    assert [shape["id"] for shape in brain.list_shapes()] == [frame["id"]]
+
+    # Undo again: the frame is gone.
+    brain.undo()
+    assert brain.list_shapes() == []
+
+    # Nothing left to undo.
+    assert brain.undo() is None
+
+    # Redo brings the frame back, then the rectangle.
+    brain.redo()
+    assert [shape["id"] for shape in brain.list_shapes()] == [frame["id"]]
+    brain.redo()
+    ids = [shape["id"] for shape in brain.list_shapes()]
+    assert ids == [frame["id"], rect["id"]]
+    assert brain.get_shape(rect["id"])["x"] == 10
+
+    # A new change clears the redo stack.
+    brain.update_shape(rect["id"], {"x": 99})
+    assert brain.redo() is None
+    assert brain.get_shape(rect["id"])["x"] == 99
+
+
+def test_duplicate():
+    """Duplicate copies a shape and pastes it right after the original."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 390, "height": 844})
+    rect = brain.add_shape({"type": "rect", "parent": frame["id"],
+                            "x": 10, "y": 20, "width": 50, "height": 60})
+
+    copy = brain.duplicate_shape(rect["id"])
+    assert copy["id"] != rect["id"]
+    assert copy["parent"] == frame["id"]
+    assert copy["type"] == "rect"
+    assert copy["width"] == 50 and copy["height"] == 60
+    assert copy["name"] == "Rectangle 2"
+    assert copy["x"] == 10 and copy["y"] == 20
+
+    # Duplicating a frame makes a new top-level frame.
+    copy_frame = brain.duplicate_shape(frame["id"])
+    assert copy_frame["type"] == "frame"
+    assert copy_frame["parent"] is None
+    assert copy_frame["id"] not in (frame["id"], rect["id"], copy["id"])
+
+    # Undo brings the duplicate back out.
+    brain.undo()
+    assert [shape["id"] for shape in brain.list_shapes()] == [frame["id"], rect["id"], copy["id"]]
+
+
+def add_three_rects(brain, frame):
+    """Add three rects at different places, return their ids."""
+    return [
+        brain.add_shape({"type": "rect", "parent": frame["id"],
+                         "x": 10, "y": 10, "width": 40, "height": 40})["id"],
+        brain.add_shape({"type": "rect", "parent": frame["id"],
+                         "x": 100, "y": 60, "width": 40, "height": 40})["id"],
+        brain.add_shape({"type": "rect", "parent": frame["id"],
+                         "x": 300, "y": 110, "width": 40, "height": 40})["id"],
+    ]
+
+
+def xs_of(brain, ids):
+    return [brain.get_shape(i)["x"] for i in ids]
+
+
+def ys_of(brain, ids):
+    return [brain.get_shape(i)["y"] for i in ids]
+
+
+def test_align():
+    """Align lines selected shapes up inside their frame."""
+    brain = Brain()
+    frame = brain.add_shape({"type": "frame", "width": 390, "height": 844})
+
+    ids = add_three_rects(brain, frame)
+    brain.align_shapes(ids, "left")
+    assert xs_of(brain, ids) == [10, 10, 10]
+
+    ids = add_three_rects(brain, frame)
+    brain.align_shapes(ids, "right")
+    assert xs_of(brain, ids) == [300, 300, 300]  # selection's right edge
+
+    ids = add_three_rects(brain, frame)
+    brain.align_shapes(ids, "top")
+    assert ys_of(brain, ids) == [10, 10, 10]
+
+    ids = add_three_rects(brain, frame)
+    brain.align_shapes(ids, "bottom")
+    assert ys_of(brain, ids) == [110, 110, 110]  # selection's bottom edge
+
+    ids = add_three_rects(brain, frame)
+    brain.align_shapes(ids, "center")
+    assert xs_of(brain, ids) == [155, 155, 155]  # middle of the selection
+
+    ids = add_three_rects(brain, frame)
+    brain.align_shapes(ids, "middle")
+    assert ys_of(brain, ids) == [60, 60, 60]  # middle of the selection
+
+    try:
+        brain.align_shapes(ids, "diagonal")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Expected ValueError for a bad alignment.")
+
+
 if __name__ == "__main__":
     tests = [
         test_add_shapes,
@@ -255,6 +369,9 @@ if __name__ == "__main__":
         test_lock_blocks_move,
         test_delete_frame_deletes_children,
         test_save_and_load,
+        test_undo_and_redo,
+        test_duplicate,
+        test_align,
     ]
     for test in tests:
         test()

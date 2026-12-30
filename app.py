@@ -4,6 +4,7 @@ Start it with:  python app.py
 Then open:      http://127.0.0.1:5000
 """
 
+import base64
 from io import BytesIO
 import json
 import re
@@ -60,6 +61,26 @@ def _draw_text(canvas, x, y, text, font_size, color, opacity):
     return Image.alpha_composite(canvas, layer)
 
 
+def _data_url_to_image(data_url):
+    """Turn 'data:image/png;base64,....' into a Pillow image, or None."""
+    if not data_url or "," not in data_url:
+        return None
+    _, b64 = data_url.split(",", 1)
+    raw = base64.b64decode(b64)
+    return Image.open(BytesIO(raw)).convert("RGBA")
+
+
+def _draw_image(canvas, x, y, width, height, src):
+    """Paste an imported image into the canvas, stretched to the item's box."""
+    image = _data_url_to_image(src)
+    if image is None:
+        return canvas
+    image = image.resize((max(1, width), max(1, height)), Image.LANCZOS)
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    layer.paste(image, (x, y))
+    return Image.alpha_composite(canvas, layer)
+
+
 def render_frame(frame, shapes, fmt):
     """Make a PNG or JPEG image of one frame and its shapes."""
     width, height = frame["width"], frame["height"]
@@ -93,6 +114,10 @@ def render_frame(frame, shapes, fmt):
                 canvas, x, y, child.get("text", ""),
                 child.get("font_size", 16), child.get("text_color", "#000000"),
                 child["opacity"]
+            )
+        elif child["type"] == "image":
+            canvas = _draw_image(
+                canvas, x, y, child_width, child_height, child.get("src", "")
             )
         else:
             canvas = _draw_rounded(
@@ -237,6 +262,131 @@ def load_design():
         raise ValueError("Send a JSON design file.")
     saved = brain.load_shapes(raw)
     return jsonify({"shapes": saved})
+
+
+# ---------------------------------------------------------------------------
+# Undo / redo
+# ---------------------------------------------------------------------------
+
+@app.post("/api/undo")
+def undo_design():
+    """Undo the last change."""
+    shapes = brain.undo()
+    if shapes is None:
+        return jsonify({"shapes": brain.list_shapes(), "undone": False})
+    return jsonify({"shapes": shapes, "undone": True})
+
+
+@app.post("/api/redo")
+def redo_design():
+    """Re-do the last undone change."""
+    shapes = brain.redo()
+    if shapes is None:
+        return jsonify({"shapes": brain.list_shapes(), "redone": False})
+    return jsonify({"shapes": shapes, "redone": True})
+
+
+# ---------------------------------------------------------------------------
+# Copy / paste / duplicate
+# ---------------------------------------------------------------------------
+
+@app.post("/api/shapes/<int:shape_id>/copy")
+def copy_shape(shape_id):
+    """Copy a shape to the clipboard."""
+    brain.copy_shape(shape_id)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/duplicate/<int:shape_id>")
+def duplicate_shape(shape_id):
+    """Copy a shape and paste it right after the original."""
+    shape = brain.duplicate_shape(shape_id)
+    return jsonify(shape), 201
+
+
+@app.post("/api/paste")
+def paste_shape():
+    """Paste the copied shape into a frame (body: {"parent": frame_id})."""
+    data = _json_object()
+    parent = data.get("parent")
+    shape = brain.paste_into(parent)
+    return jsonify(shape), 201
+
+
+# ---------------------------------------------------------------------------
+# Align
+# ---------------------------------------------------------------------------
+
+@app.post("/api/align")
+def align_shapes():
+    """Line up selected shapes (body: {"ids": [...], "alignment": "left"})."""
+    data = _json_object()
+    ids = data.get("ids")
+    alignment = data.get("alignment")
+    if not isinstance(ids, list) or not alignment:
+        raise ValueError("Send 'ids' (a list) and 'alignment'.")
+    shapes = brain.align_shapes(ids, alignment)
+    return jsonify({"shapes": shapes})
+
+
+# ---------------------------------------------------------------------------
+# Export a single item at 1x, 2x or 3x scale
+# ---------------------------------------------------------------------------
+
+@app.get("/api/export-item/<int:shape_id>")
+def export_item(shape_id):
+    """Download one item as PNG or JPEG, at 1x, 2x or 3x scale."""
+    scale = request.args.get("scale", "1")
+    if scale not in ("1", "2", "3"):
+        raise ValueError("Scale must be 1, 2 or 3.")
+    scale = int(scale)
+
+    shape = brain.get_shape(shape_id)
+    if shape["type"] == "frame":
+        raise ValueError("Use /api/export/<id> to export a whole frame.")
+
+    s = scale
+    canvas = Image.new("RGBA", (shape["width"] * s, shape["height"] * s), (0, 0, 0, 0))
+    if shape["type"] == "circle":
+        canvas = _draw_ellipse(
+            canvas, 0, 0, shape["width"] * s, shape["height"] * s,
+            shape["color"], shape["opacity"]
+        )
+    elif shape["type"] == "text":
+        font_size = max(1, shape.get("font_size", 16) * s)
+        canvas = _draw_text(
+            canvas, 0, 0, shape.get("text", ""),
+            font_size, shape.get("text_color", "#000000"), shape["opacity"]
+        )
+    elif shape["type"] == "image":
+        canvas = _draw_image(
+            canvas, 0, 0, shape["width"] * s, shape["height"] * s, shape.get("src", "")
+        )
+    else:
+        canvas = _draw_rounded(
+            canvas, 0, 0, shape["width"] * s, shape["height"] * s,
+            shape["radius"] * s, shape["color"], shape["opacity"]
+        )
+
+    output = BytesIO()
+    fmt = request.args.get("format", "png").lower()
+    if fmt == "jpeg":
+        fmt = "jpg"
+    if fmt not in ("png", "jpg"):
+        raise ValueError("Format must be png or jpg.")
+    if fmt == "png":
+        canvas.save(output, format="PNG")
+    else:
+        white = Image.new("RGBA", canvas.size, (255, 255, 255, 255))
+        flat = Image.alpha_composite(white, canvas).convert("RGB")
+        flat.save(output, format="JPEG", quality=95)
+
+    output.seek(0)
+    filename = _file_stem(shape["name"]) + f"@{s}x." + fmt
+    mimetype = "image/png" if fmt == "png" else "image/jpeg"
+    return send_file(
+        output, mimetype=mimetype, as_attachment=True, download_name=filename
+    )
 
 
 if __name__ == "__main__":

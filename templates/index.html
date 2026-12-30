@@ -9,7 +9,7 @@
 <body>
 
   <!-- Top toolbar -->
-  <header class="toolbar">
+  <header class="toolbar" id="topToolbar">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"></span>
       Mobile UI Editor
@@ -32,12 +32,20 @@
       <input id="customHeight" type="number" min="100" max="2000" step="1" value="780">
     </div>
 
-    <button type="button" id="addFrameBtn" class="btn primary">+ Frame</button>
+    <button type="button" id="addFrameBtn" class="btn">+ Frame</button>
     <button type="button" id="addRectBtn" class="btn">+ Rectangle</button>
     <button type="button" id="addCircleBtn" class="btn">+ Circle</button>
     <button type="button" id="addTextBtn" class="btn">+ Text</button>
 
     <span class="toolbar-spacer"></span>
+
+    <label class="toolbar-switch">
+      Dev mode
+      <input type="checkbox" id="devModeToggle">
+    </label>
+
+    <button type="button" id="importBtn" class="btn">Import image</button>
+    <input type="file" id="importFile" accept="image/png,image/jpeg,image/webp" hidden>
 
     <button type="button" id="saveBtn" class="btn">Save design</button>
     <button type="button" id="loadBtn" class="btn">Load design</button>
@@ -50,14 +58,16 @@
         <option value="jpg">JPEG</option>
       </select>
       <button type="button" id="exportBtn" class="btn">Export frame</button>
+      <button type="button" id="exportAllBtn" class="btn">Export all frames</button>
     </div>
   </header>
 
   <!-- Layers on the left, canvas in the middle, properties on the right -->
-  <main class="layout">
+  <main class="layout" id="mainLayout">
     <aside class="layers" aria-label="Layers">
       <h2>Layers</h2>
-      <p class="muted layers-hint">Click to select. Drag rows to change order.</p>
+      <p class="muted layers-hint">Click to select. Shift+click to multi-select.
+         Drag rows to change order. ▸ collapse, ▾ expand a frame.</p>
       <div id="layersList" class="layers-list"></div>
     </aside>
 
@@ -68,12 +78,18 @@
         <p>Pick a size above, then click <strong>+ Frame</strong>.<br>
            Add rectangles inside it and build your mobile screen.</p>
       </div>
-      <div class="canvas-scroll">
-        <div id="workspace" class="workspace"></div>
+      <div class="canvas-viewport" id="canvasViewport">
+        <div id="rulerCorner" class="ruler ruler-corner"></div>
+        <div id="rulerTop" class="ruler ruler-top"></div>
+        <div id="rulerLeft" class="ruler ruler-left"></div>
+        <div id="sizeTooltip" class="size-tooltip hidden">390 × 844</div>
+        <div class="canvas-scroll" id="canvasScroll">
+          <div id="workspace" class="workspace"></div>
+        </div>
       </div>
     </section>
 
-    <aside class="properties" aria-label="Properties">
+    <aside class="properties" aria-label="Properties" id="propertiesPanel">
       <h2>Properties</h2>
       <p id="noSelection" class="muted">
         Select a frame or rectangle on the canvas to change its style.
@@ -85,73 +101,175 @@
           <span id="selectedName" title=""></span>
         </div>
 
-        <div class="row two">
-          <label>X
-            <input id="propX" type="number" step="1">
-          </label>
-          <label>Y
-            <input id="propY" type="number" step="1">
-          </label>
+        <div id="multiSelect" class="hidden">
+          <p class="muted" id="multiCount"></p>
+          <div class="align-group">
+            <span class="field-label">Align</span>
+            <div class="row two" style="gap:6px">
+              <button type="button" class="btn align" data-align="left">Left</button>
+              <button type="button" class="btn align" data-align="center">Center</button>
+              <button type="button" class="btn align" data-align="right">Right</button>
+            </div>
+            <div class="row two" style="gap:6px">
+              <button type="button" class="btn align" data-align="top">Top</button>
+              <button type="button" class="btn align" data-align="middle">Middle</button>
+              <button type="button" class="btn align" data-align="bottom">Bottom</button>
+            </div>
+          </div>
+          <button type="button" id="deleteBtn" class="btn danger">Delete selected</button>
         </div>
-        <div class="row two">
-          <label>Width
-            <input id="propW" type="number" min="10" step="1">
-          </label>
-          <label>Height
-            <input id="propH" type="number" min="10" step="1">
-          </label>
-        </div>
 
-        <label class="field-label" for="propRadius">
-          Border radius <span id="radiusValue">0</span>
-        </label>
-        <input id="propRadius" type="range" min="0" max="100" step="1">
-
-        <label class="field-label" for="propOpacity">
-          Opacity <span id="opacityValue">100%</span>
-        </label>
-        <input id="propOpacity" type="range" min="0" max="100" step="1">
-
-        <div class="color-row">
-          <input id="propColorWheel" type="color" aria-label="Color wheel">
-          <input id="propColorHex" type="text" maxlength="7" spellcheck="false"
-                 placeholder="#6C63FF" aria-label="Hex color">
-        </div>
-        <p id="colorError" class="error hidden">Use a hex color like #6C63FF.</p>
-
-        <!-- Text options: shown only when a Text item is selected -->
-        <div id="textFields" class="hidden">
-          <label class="field-label" for="propText">Text</label>
-          <textarea id="propText" rows="2" maxlength="200" spellcheck="false"
-                    placeholder="Type your text"></textarea>
+        <div id="singleSelect" class="hidden">
           <div class="row two">
-            <label>Font size
-              <input id="propFontSize" type="number" min="6" max="400" step="1">
+            <label>X
+              <input id="propX" type="number" step="1">
+            </label>
+            <label>Y
+              <input id="propY" type="number" step="1">
             </label>
           </div>
-          <div class="color-row">
-            <input id="propTextColorWheel" type="color" aria-label="Text color wheel">
-            <input id="propTextColorHex" type="text" maxlength="7" spellcheck="false"
-                   placeholder="#000000" aria-label="Text color hex">
+          <div class="row two">
+            <label>Width
+              <input id="propW" type="number" step="1">
+            </label>
+            <label>Height
+              <input id="propH" type="number" step="1">
+            </label>
           </div>
-          <p id="textColorError" class="error hidden">Use a hex color like #000000.</p>
-        </div>
+          <div class="row two">
+            <label>Rotation
+              <input id="propRotation" type="number" step="1">
+            </label>
+            <label>Name
+              <input id="propName" type="text" spellcheck="false">
+            </label>
+          </div>
 
-        <div class="row two">
-          <button type="button" id="frontBtn" class="btn">Bring to front</button>
-          <button type="button" id="backBtn" class="btn">Send to back</button>
-        </div>
+          <label class="field-label" for="propRadius">
+            Border radius <span id="radiusValue">0</span>
+          </label>
+          <input id="propRadius" type="range" min="0" max="100" step="1">
 
-        <button type="button" id="deleteBtn" class="btn danger">Delete</button>
-        <p id="sizeHint" class="hint"></p>
+          <label class="field-label" for="propOpacity">
+            Opacity <span id="opacityValue">100%</span>
+          </label>
+          <input id="propOpacity" type="range" min="0" max="100" step="1">
+
+          <div class="color-row">
+            <input id="propColorWheel" type="color" aria-label="Color wheel">
+            <input id="propColorHex" type="text" maxlength="7" spellcheck="false"
+                   placeholder="#6C63FF" aria-label="Hex color">
+          </div>
+          <div id="recentColors" class="color-row" style="margin-top:8px">
+            <span class="field-label" style="margin:0">Recent</span>
+          </div>
+          <p id="colorError" class="error hidden">Use a hex color like #6C63FF.</p>
+
+          <!-- Frame options -->
+          <div id="frameFields" class="hidden">
+            <label class="field-label" for="propClip">
+              Clip content <span id="clipValue">on</span>
+            </label>
+            <input id="propClip" type="checkbox" role="switch" aria-label="Clip content">
+          </div>
+
+          <!-- Text options: shown only when a Text item is selected -->
+          <div id="textFields" class="hidden">
+            <label class="field-label" for="propText">Text</label>
+            <textarea id="propText" rows="2" maxlength="200" spellcheck="false"
+                      placeholder="Type your text"></textarea>
+            <div class="row two">
+              <label>Font size
+                <input id="propFontSize" type="number" min="6" max="400" step="1">
+              </label>
+              <label>Font weight
+                <select id="propFontWeight">
+                  <option value="normal">Normal</option>
+                  <option value="bold">Bold</option>
+                </select>
+              </label>
+            </div>
+            <div class="row two">
+              <label>Align
+                <select id="propTextAlign">
+                  <option value="left">Left</option>
+                  <option value="center">Center</option>
+                  <option value="right">Right</option>
+                </select>
+              </label>
+              <label>Color
+                <input id="propTextColorWheel" type="color" aria-label="Text color wheel">
+              </label>
+            </div>
+            <input id="propTextColorHex" type="text" maxlength="7" spellcheck="false"
+                   placeholder="#000000" aria-label="Text color hex" style="width:100%;margin-top:6px">
+            <p id="textColorError" class="error hidden">Use a hex color like #000000.</p>
+          </div>
+
+          <div class="row two">
+            <button type="button" id="frontBtn" class="btn">Bring to front</button>
+            <button type="button" id="backBtn" class="btn">Send to back</button>
+          </div>
+
+          <button type="button" id="deleteBtnSingle" class="btn danger">Delete</button>
+          <p id="sizeHint" class="hint"></p>
+        </div>
       </form>
     </aside>
+
+    <!-- Dev mode code panel -->
+    <aside class="code-panel hidden" aria-label="Developer code" id="codePanel">
+      <h2>Code</h2>
+      <p id="codeNoSelection" class="muted">Select an item to see its HTML and CSS.</p>
+      <div id="codeForm" class="hidden">
+        <div class="field-label">HTML <button type="button" id="copyHtmlBtn" class="btn small">Copy</button></div>
+        <pre id="codeHtml" class="code-pre"></pre>
+        <div class="field-label">CSS <button type="button" id="copyCssBtn" class="btn small">Copy</button></div>
+        <textarea id="codeCss" rows="8" spellcheck="false" aria-label="Editable CSS"></textarea>
+        <p id="codeHint" class="hint">Edit the CSS and press Apply to update the item.</p>
+        <button type="button" id="applyCssBtn" class="btn">Apply CSS</button>
+      </div>
+    </aside>
   </main>
+
+  <!-- Floating bottom toolbar (centered) -->
+  <div class="bottom-toolbar" id="bottomToolbar">
+    <div class="tool-group">
+      <button type="button" class="tool-btn active" data-tool="select" title="Select tool (V)">
+        <span class="tool-icon">👆</span><span class="tool-label">Select</span>
+      </button>
+      <button type="button" class="tool-btn" data-tool="frame" title="Frame tool (F)">
+        <span class="tool-icon">📱</span><span class="tool-label">Frame</span>
+      </button>
+      <button type="button" class="tool-btn" data-tool="rect" title="Rectangle tool (R)">
+        <span class="tool-icon">▭</span><span class="tool-label">Rectangle</span>
+      </button>
+      <button type="button" class="tool-btn" data-tool="circle" title="Circle tool (C)">
+        <span class="tool-icon">◯</span><span class="tool-label">Circle</span>
+      </button>
+      <button type="button" class="tool-btn" data-tool="text" title="Text tool (T)">
+        <span class="tool-icon">T</span><span class="tool-label">Text</span>
+      </button>
+    </div>
+    <div class="tool-divider"></div>
+    <div class="tool-group zoom-ctrl" id="zoomCtrl" title="Zoom">
+      <button type="button" id="zoomOutBtn">−</button>
+      <span id="zoomValue">100%</span>
+      <button type="button" id="zoomInBtn">+</button>
+    </div>
+  </div>
 
   <!-- Small message bar at the bottom -->
   <footer class="statusbar">
     <span id="status">Ready.</span>
   </footer>
+
+  <!-- Offer to restore the last session from localStorage -->
+  <div id="restoreBanner" class="banner hidden">
+    <span>An earlier design was found in your browser.</span>
+    <button type="button" id="restoreBtn">Restore last session</button>
+    <button type="button" id="dismissBanner">Dismiss</button>
+  </div>
 
   <script src="{{ url_for('static', filename='script.js') }}"></script>
 </body>

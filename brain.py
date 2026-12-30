@@ -15,10 +15,11 @@ MAX_FRAME_SIZE = 2000
 MIN_RECT_SIZE = 10
 MIN_FONT_SIZE = 6
 MAX_FONT_SIZE = 400
-SHAPE_TYPES = ("frame", "rect", "circle", "text")
+SHAPE_TYPES = ("frame", "rect", "circle", "text", "image")
 GEOMETRY_FIELDS = ("x", "y", "width", "height")
-DEFAULT_FRAME_COLOR = "#FFFFFF"   # White screen looks good on the dark canvas.
-DEFAULT_RECT_COLOR = "#6C63FF"
+DEFAULT_FRAME_COLOR = "#FFFFFF"   # White screen looks good on the light canvas.
+DEFAULT_RECT_COLOR = "#6C63FF"    # Default color for new shapes.
+MAX_HISTORY = 50                  # Undo steps to remember.
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
@@ -79,6 +80,70 @@ class Brain:
     def __init__(self):
         self.shapes = []
         self._next_id = 1
+        # Undo / redo stacks. Each entry is (shapes_copy, next_id) of a past state.
+        self._history = []      # Past states, most recent last.
+        self._redo_stack = []   # Undone states, most recent last.
+        self._clipboard = None  # One copied shape, without an id.
+
+    # ---------- History ----------
+
+    def _push_history(self):
+        """Remember the current state before a change, so it can be undone."""
+        self._history.append((copy.deepcopy(self.shapes), self._next_id))
+        if len(self._history) > MAX_HISTORY:
+            self._history.pop(0)
+        self._redo_stack = []
+
+    def undo(self):
+        """Go back one step. Returns the new shapes list, or None."""
+        if not self._history:
+            return None
+        # Keep the current state so it can be re-done, then restore the past one.
+        self._redo_stack.append((copy.deepcopy(self.shapes), self._next_id))
+        shapes, next_id = self._history.pop()
+        self.shapes = copy.deepcopy(shapes)
+        self._next_id = next_id
+        return self.list_shapes()
+
+    def redo(self):
+        """Re-do the last undone step. Returns the new shapes list, or None."""
+        if not self._redo_stack:
+            return None
+        self._history.append((copy.deepcopy(self.shapes), self._next_id))
+        shapes, next_id = self._redo_stack.pop()
+        self.shapes = copy.deepcopy(shapes)
+        self._next_id = next_id
+        return self.list_shapes()
+
+    # ---------- Clipboard ----------
+
+    def copy_shape(self, shape_id):
+        """Copy a shape so it can be pasted or duplicated later."""
+        shape = self.get_shape(shape_id)
+        data = copy.deepcopy(shape)
+        data.pop("id", None)
+        self._clipboard = data
+        return data
+
+    def paste_into(self, parent_id):
+        """Add the copied shape inside the given frame (or as a new frame)."""
+        if self._clipboard is None:
+            raise ValueError("Nothing has been copied yet.")
+        data = copy.deepcopy(self._clipboard)
+        data["parent"] = parent_id
+        return self.add_shape(data)
+
+    def duplicate_shape(self, shape_id):
+        """Copy a shape and paste it right after the original."""
+        shape = self.get_shape(shape_id)
+        data = copy.deepcopy(shape)
+        data.pop("id", None)
+        data.pop("name", None)  # The duplicate gets a fresh generated name.
+        if shape["type"] == "frame":
+            # A duplicated frame becomes a new top-level frame.
+            return self.add_shape(data)
+        self._clipboard = data
+        return self.paste_into(shape["parent"])
 
     # ---------- Read ----------
 
@@ -172,10 +237,14 @@ class Brain:
                 default_name = self._next_name("Circle")
                 default_width = default_height = min(120, frame_w, frame_h)
                 default_radius, default_color = 50, DEFAULT_RECT_COLOR
-            else:  # text
+            elif kind == "text":
                 default_name = self._next_name("Text")
                 default_width, default_height = min(160, frame_w), min(40, frame_h)
                 default_radius, default_color = 0, "#FFFFFF"  # Color is not used for text.
+            else:  # image
+                default_name = self._next_name("Image")
+                default_width, default_height = min(160, frame_w), min(100, frame_h)
+                default_radius, default_color = 0, "#FFFFFF"  # Color is not used for images.
 
             # Move each new shape a little so they do not sit on top of each other.
             child_count = len([shape for shape in self.shapes if shape["parent"] == parent])
@@ -216,20 +285,29 @@ class Brain:
             "font_size": _to_font_size(data.get("font_size", 16)),
             "text": _to_text(data.get("text", "Text" if kind == "text" else "")),
             "text_color": _to_color(data.get("text_color", "#000000")),
+            "text_align": data.get("text_align", "left") if data.get("text_align") in ("left", "center", "right") else "left",
+            "font_weight": data.get("font_weight", "normal") if data.get("font_weight") in ("normal", "bold") else "normal",
+            "clip": _to_bool(data.get("clip", True), "clip"),
+            "css": str(data.get("css", ""))[:2000],
         }
 
+        # Remember the state before this change, so the user can undo it.
+        self._push_history()
         self.shapes.append(shape)
         self._next_id += 1
         return copy.deepcopy(shape)
 
     # ---------- Update ----------
 
-    def update_shape(self, shape_id, changes):
+    def update_shape(self, shape_id, changes, record=True):
         """Change some fields of a shape and return the new shape."""
         index = self._index(shape_id)
         shape = self.shapes[index]
         if not isinstance(changes, dict):
             raise ValueError("Changes must be a JSON object.")
+        if record:
+            # Remember the state before this change, so the user can undo it.
+            self._push_history()
 
         # A locked item can be unlocked, but not moved or resized.
         if shape["locked"] and any(field in changes for field in GEOMETRY_FIELDS):
@@ -260,6 +338,16 @@ class Brain:
             updated["text"] = _to_text(changes["text"])
         if "text_color" in changes:
             updated["text_color"] = _to_color(changes["text_color"])
+        if "text_align" in changes:
+            value = changes["text_align"]
+            updated["text_align"] = value if value in ("left", "center", "right") else updated["text_align"]
+        if "font_weight" in changes:
+            value = changes["font_weight"]
+            updated["font_weight"] = value if value in ("normal", "bold") else updated["font_weight"]
+        if "clip" in changes:
+            updated["clip"] = _to_bool(changes["clip"], "clip")
+        if "css" in changes:
+            updated["css"] = str(changes["css"])[:2000]
         # Unknown fields are ignored.
 
         # A circle always keeps radius 50.
@@ -338,12 +426,59 @@ class Brain:
         shape["z"] = min(other["z"] for other in self._siblings(shape["parent"])) - 1
         return copy.deepcopy(shape)
 
+    # ---------- Align ----------
+
+    def align_shapes(self, shape_ids, alignment):
+        """Line up the selected shapes. alignment: left, center, right, top, middle, bottom.
+        Returns the updated shapes (deep copies)."""
+        valid = ("left", "center", "right", "top", "middle", "bottom")
+        if alignment not in valid:
+            raise ValueError("alignment must be 'left', 'center', 'right', 'top', 'middle' or 'bottom'.")
+        if not isinstance(shape_ids, list) or not shape_ids:
+            raise ValueError("Send a list of shape ids.")
+        for shape_id in shape_ids:
+            self.get_shape(shape_id)  # Raise KeyError if a shape is missing.
+
+        # Shapes with the same parent are aligned together.
+        groups = {}
+        for shape_id in shape_ids:
+            groups.setdefault(self._find(shape_id)["parent"], []).append(shape_id)
+
+        self._push_history()
+        for parent_id, ids in groups.items():
+            group = [self._find(shape_id) for shape_id in ids]
+            min_x = min(shape["x"] for shape in group)
+            max_x = max(shape["x"] + shape["width"] for shape in group)
+            min_y = min(shape["y"] for shape in group)
+            max_y = max(shape["y"] + shape["height"] for shape in group)
+
+            for shape in group:
+                changes = {}
+                if alignment in ("left", "center", "right"):
+                    if alignment == "left":
+                        changes["x"] = min_x
+                    elif alignment == "right":
+                        changes["x"] = max_x - shape["width"]
+                    else:  # center
+                        changes["x"] = round((min_x + max_x) / 2) - round(shape["width"] / 2)
+                if alignment in ("top", "middle", "bottom"):
+                    if alignment == "top":
+                        changes["y"] = min_y
+                    elif alignment == "bottom":
+                        changes["y"] = max_y - shape["height"]
+                    else:  # middle
+                        changes["y"] = round((min_y + max_y) / 2) - round(shape["height"] / 2)
+                self.update_shape(shape["id"], changes, record=False)
+        return self.list_shapes()
+
     # ---------- Delete ----------
 
     def delete_shape(self, shape_id):
         """Delete a shape. A frame also deletes all its children."""
         index = self._index(shape_id)
         target = self.shapes[index]
+        # Remember the state before this change, so the user can undo it.
+        self._push_history()
 
         if target["type"] == "frame":
             deleted_ids = [target["id"]] + [
@@ -405,6 +540,10 @@ class Brain:
                     "font_size": _to_font_size(raw.get("font_size", 16)),
                     "text": _to_text(raw.get("text", "")),
                     "text_color": _to_color(raw.get("text_color", "#000000")),
+                    "text_align": raw.get("text_align", "left") if raw.get("text_align") in ("left", "center", "right") else "left",
+                    "font_weight": raw.get("font_weight", "normal") if raw.get("font_weight") in ("normal", "bold") else "normal",
+                    "clip": _to_bool(raw.get("clip", True), "clip"),
+                    "css": str(raw.get("css", ""))[:2000],
                 }
                 frames[shape_id] = frame
                 loaded.append(frame)
@@ -457,9 +596,15 @@ class Brain:
                 "font_size": _to_font_size(raw.get("font_size", 16)),
                 "text": _to_text(raw.get("text", "Text" if kind == "text" else "")),
                 "text_color": _to_color(raw.get("text_color", "#000000")),
+                "text_align": raw.get("text_align", "left") if raw.get("text_align") in ("left", "center", "right") else "left",
+                "font_weight": raw.get("font_weight", "normal") if raw.get("font_weight") in ("normal", "bold") else "normal",
+                "clip": _to_bool(raw.get("clip", True), "clip"),
+                "css": str(raw.get("css", ""))[:2000],
             })
 
         # Everything is valid. Replace the old design now.
         self.shapes = loaded
         self._next_id = max(seen_ids, default=0) + 1
+        self._history = []
+        self._redo_stack = []
         return self.list_shapes()
